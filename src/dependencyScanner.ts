@@ -16,8 +16,11 @@ export interface DependencyResult {
 	name: string;
 	/** Version string as written in the manifest (may include range prefix) */
 	requestedVersion: string;
-	/** Exact version actually resolved (from lock file, or range-stripped) */
+	/** Exact locked or pinned version; empty when resolution is unavailable. */
 	resolvedVersion: string;
+	checkStatus: "checked" | "failed" | "unresolved";
+	/** Name-only local matches require manual applicability review. */
+	localCandidates: DependencyVuln[];
 	latestVersion: string | null;
 	isOutdated: boolean;
 	vulnerabilities: DependencyVuln[];
@@ -54,10 +57,15 @@ export function versionBumpType(current: string, latest: string): VersionBump {
 
 // ── Utilities ─────────────────────────────────────────────────────────────────
 
-/** Strip semver range prefix (^, ~, >=, etc.) and return the base version. */
-function stripRange(version: string): string {
-	const m = version.match(/(\d+(?:\.\d+)*(?:-[^\s,|<>+]*)?)/);
-	return m ? m[1] : "";
+/** Only literal pinned versions can stand in for an installed version. */
+function exactVersion(
+	version: string,
+	ecosystem: "npm" | "pypi" | "packagist" = "npm",
+): string {
+	const pattern = ecosystem === "pypi"
+		? /^(?:v)?\d+(?:\.\d+)*(?:[-+._a-zA-Z0-9]*)$/
+		: /^(?:v)?\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.-]+)?$/;
+	return pattern.test(version) ? version.replace(/^v/, "") : "";
 }
 
 function isNewer(current: string, latest: string): boolean {
@@ -98,6 +106,7 @@ function fetchJson<T>(url: string, postBody?: string): Promise<T> {
 		const options: https.RequestOptions = {
 			hostname: parsed.hostname,
 			path: parsed.pathname + parsed.search,
+			port: parsed.port || undefined,
 			method: bodyBytes ? "POST" : "GET",
 			headers: {
 				"User-Agent": "owasp-security-helper-vscode/1.0",
@@ -112,6 +121,11 @@ function fetchJson<T>(url: string, postBody?: string): Promise<T> {
 			timeout: 15000,
 		};
 		const req = https.request(options, (res) => {
+			if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+				res.resume();
+				reject(new Error(`HTTP ${res.statusCode} from ${parsed.hostname}`));
+				return;
+			}
 			const chunks: Buffer[] = [];
 			res.on("data", (chunk: unknown) =>
 				chunks.push(
@@ -186,8 +200,6 @@ async function parsePackageJson(
 				for (const [name, ver] of Object.entries(obj)) {
 					if (
 						typeof ver === "string" &&
-						ver !== "*" &&
-						ver !== "latest" &&
 						!ver.startsWith("file:") &&
 						!ver.startsWith("github:") &&
 						!ver.startsWith("git:")
@@ -203,39 +215,44 @@ async function parsePackageJson(
 	}
 }
 
-/** Read package-lock.json (v1/v2/v3) and return a map of resolved versions. */
+/** Includes nested packages and multiple installed versions of the same name. */
 async function parsePackageLock(
 	lockPath: string,
-): Promise<Map<string, string>> {
-	const resolved = new Map<string, string>();
-	try {
-		const raw = JSON.parse(await fs.promises.readFile(lockPath, "utf8"));
-		if (raw.packages) {
-			// v2/v3 format
-			for (const [key, val] of Object.entries<{
-				version?: string;
-			}>(raw.packages)) {
-				if (key.startsWith("node_modules/") && val.version) {
-					resolved.set(
-						key.slice("node_modules/".length),
-						val.version,
-					);
-				}
-			}
-		} else if (raw.dependencies) {
-			// v1 format
-			for (const [name, val] of Object.entries<{ version?: string }>(
-				raw.dependencies,
-			)) {
-				if (val.version) {
-					resolved.set(name, val.version);
-				}
+): Promise<Array<{ name: string; version: string }>> {
+	const raw = JSON.parse(await fs.promises.readFile(lockPath, "utf8"));
+	const deps: Array<{ name: string; version: string }> = [];
+	if (raw.packages) {
+		for (const [key, val] of Object.entries<{ name?: string; version?: string; link?: boolean }>(raw.packages)) {
+			if (key.includes("node_modules/") && val.version && !val.link) {
+				deps.push({
+					name: val.name ?? key.slice(key.lastIndexOf("node_modules/") + "node_modules/".length),
+					version: val.version,
+				});
 			}
 		}
-	} catch {
-		/* ignore */
+	} else {
+		const visit = (items: Record<string, { version?: string; dependencies?: typeof items }>): void => {
+			for (const [name, val] of Object.entries(items)) {
+				if (val.version) {
+					deps.push({ name, version: val.version });
+				}
+				if (val.dependencies) {
+					visit(val.dependencies);
+				}
+			}
+		};
+		visit(raw.dependencies ?? {});
 	}
-	return resolved;
+	return deps;
+}
+
+async function parseComposerLock(
+	lockPath: string,
+): Promise<Array<{ name: string; version: string }>> {
+	const raw = JSON.parse(await fs.promises.readFile(lockPath, "utf8"));
+	return [...(raw.packages ?? []), ...(raw["packages-dev"] ?? [])]
+		.filter((p) => typeof p.name === "string" && typeof p.version === "string")
+		.map((p) => ({ name: p.name, version: p.version.replace(/^v/, "") }));
 }
 
 async function parseRequirementsTxt(
@@ -255,12 +272,10 @@ async function parseRequirementsTxt(
 			) {
 				continue;
 			}
-			// e.g. Flask==2.0.1, Django>=3.2, requests~=2.28.0
-			const m = trimmed.match(
-				/^([A-Za-z0-9][\w.\-]*)\s*(?:\[[^\]]*\])?\s*(?:[=~!<>]=?|===)\s*([\d][^\s;]*)/,
-			);
+			// Keep unresolved requirements visible rather than guessing a version.
+			const m = trimmed.match(/^([A-Za-z0-9][\w.\-]*)(?:\[[^\]]*\])?\s*([^;#]*)/);
 			if (m) {
-				deps.push({ name: m[1], version: m[2] });
+				deps.push({ name: m[1], version: m[2].trim() || "*" });
 			}
 		}
 	} catch {
@@ -432,7 +447,12 @@ async function queryOsvBatch(
 				"https://api.osv.dev/v1/querybatch",
 				JSON.stringify(body),
 			);
-			(response.results ?? []).forEach((r, i) => {
+			if (!Array.isArray(response.results) || response.results.length !== chunk.length ||
+				response.results.some((r) => !r || typeof r !== "object" ||
+					(r.vulns !== undefined && (!Array.isArray(r.vulns) || r.vulns.some((v) => !v || typeof v.id !== "string"))))) {
+				throw new Error("Incomplete OSV response");
+			}
+			response.results.forEach((r, i) => {
 				const orig = chunk[i];
 				if (!orig) {
 					return;
@@ -646,29 +666,37 @@ export async function scanDependencies(
 		sourceFile: string;
 	};
 	const rawDeps: RawDep[] = [];
-	const lockCache = new Map<string, Map<string, string>>();
 
 	for (const uri of fileUris) {
 		const filePath = uri.fsPath;
 		const dir = path.dirname(filePath);
 		const base = path.basename(filePath);
 
-		if (base === "package.json") {
-			// Load lock file for exact resolved versions if available
-			if (!lockCache.has(dir)) {
-				const lockPath = path.join(dir, "package-lock.json");
-				if (fs.existsSync(lockPath)) {
-					lockCache.set(dir, await parsePackageLock(lockPath));
-				}
+		if (base === "package.json" || base === "composer.json") {
+			const npm = base === "package.json";
+			const ecosystem = npm ? "npm" : "packagist";
+			const declared = await (npm ? parsePackageJson(filePath) : parseComposerJson(filePath));
+			const lockPath = path.join(dir, npm ? "package-lock.json" : "composer.lock");
+			let locked: Array<{ name: string; version: string }> = [];
+			if (fs.existsSync(lockPath)) {
+				// A malformed lockfile must not silently become an apparently clean scan.
+				locked = await (npm ? parsePackageLock(lockPath) : parseComposerLock(lockPath));
 			}
-			for (const dep of await parsePackageJson(filePath)) {
-				const locked = lockCache.get(dir)?.get(dep.name);
-				const resolved = locked ?? stripRange(dep.version);
-				if (resolved) {
+			for (const dep of locked) {
+				rawDeps.push({
+					...dep,
+					version: declared.find((p) => p.name === dep.name)?.version ?? dep.version,
+					resolvedVersion: exactVersion(dep.version, ecosystem),
+					ecosystem,
+					sourceFile: lockPath,
+				});
+			}
+			for (const dep of declared) {
+				if (!locked.some((p) => p.name === dep.name)) {
 					rawDeps.push({
 						...dep,
-						resolvedVersion: resolved,
-						ecosystem: "npm",
+						resolvedVersion: exactVersion(dep.version, ecosystem),
+						ecosystem,
 						sourceFile: filePath,
 					});
 				}
@@ -677,7 +705,7 @@ export async function scanDependencies(
 			for (const dep of await parseRequirementsTxt(filePath)) {
 				rawDeps.push({
 					...dep,
-					resolvedVersion: dep.version,
+					resolvedVersion: /^==[^=]/.test(dep.version) ? exactVersion(dep.version.slice(2), "pypi") : "",
 					ecosystem: "pypi",
 					sourceFile: filePath,
 				});
@@ -686,7 +714,7 @@ export async function scanDependencies(
 			for (const dep of await parsePoetryLock(filePath)) {
 				rawDeps.push({
 					...dep,
-					resolvedVersion: dep.version,
+					resolvedVersion: exactVersion(dep.version, "pypi"),
 					ecosystem: "pypi",
 					sourceFile: filePath,
 				});
@@ -695,22 +723,10 @@ export async function scanDependencies(
 			for (const dep of await parsePipfileLock(filePath)) {
 				rawDeps.push({
 					...dep,
-					resolvedVersion: dep.version,
+					resolvedVersion: exactVersion(dep.version, "pypi"),
 					ecosystem: "pypi",
 					sourceFile: filePath,
 				});
-			}
-		} else if (base === "composer.json") {
-			for (const dep of await parseComposerJson(filePath)) {
-				const resolved = stripRange(dep.version);
-				if (resolved) {
-					rawDeps.push({
-						...dep,
-						resolvedVersion: resolved,
-						ecosystem: "packagist",
-						sourceFile: filePath,
-					});
-				}
 			}
 		}
 	}
@@ -808,8 +824,7 @@ export async function scanDependencies(
 								.filter((r) => !existing.has(r.cveId))
 								.map((r) => ({
 									id: r.cveId,
-									summary:
-										r.description.slice(0, 200) || r.cveId,
+									summary: "Unverified name match; affected version and ecosystem must be reviewed. " + (r.description.slice(0, 200) || r.cveId),
 									severity: "unknown" as const,
 									url: `https://www.cve.org/CVERecord?id=${encodeURIComponent(r.cveId)}`,
 								}));
@@ -841,8 +856,10 @@ export async function scanDependencies(
 			requestedVersion: dep.version,
 			resolvedVersion: dep.resolvedVersion,
 			latestVersion: latest,
-			isOutdated: latest !== null && isNewer(dep.resolvedVersion, latest),
-			vulnerabilities: [...osvVulns, ...localVulns],
+			isOutdated: dep.resolvedVersion !== "" && latest !== null && isNewer(dep.resolvedVersion, latest),
+			vulnerabilities: osvVulns,
+			localCandidates: localVulns,
+			checkStatus: !dep.resolvedVersion ? "unresolved" : vulnMap.has(i) ? "checked" : "failed",
 			ecosystem: dep.ecosystem,
 			sourceFile: dep.sourceFile,
 			isDeprecated: deprecated !== null,

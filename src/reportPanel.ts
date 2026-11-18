@@ -1,3 +1,4 @@
+import { dependencyWarnings } from "./dependencyStatus";
 import * as path from "path";
 import * as vscode from "vscode";
 import { randomFillSync } from "crypto";
@@ -254,7 +255,10 @@ function buildHtml(
 						versionBumpType(b.resolvedVersion, b.latestVersion!),
 					),
 			);
-		let html = "";
+		const warnings = dependencyWarnings(results);
+	const candidates = results.flatMap((r) => (r.localCandidates ?? []).map((v) => `<div><strong>${escapeHtml(r.name)}</strong>: <a href="${escapeHtml(v.url)}">${escapeHtml(v.id)}</a> ${escapeHtml(v.summary)}</div>`)).join("");
+		let html = warnings.length ? `<h2>Incomplete dependency checks</h2><ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul>` : "";
+		if (candidates) { html += `<h2>Unverified local CVE candidates</h2><p>Name matches only. Verify ecosystem and affected versions before acting.</p>${candidates}`; }
 		if (vulnerable.length > 0) {
 			html += `<h2>${MI_REPORT} Vulnerable Packages <span class="count">(${vulnerable.length})</span></h2>`;
 			for (const r of vulnerable) {
@@ -279,7 +283,7 @@ function buildHtml(
 				html += `</div>`;
 			}
 		} else {
-			html += `<h2>${MI_REPORT} Vulnerable Packages <span class="count">(0)</span></h2><div class="dep-ok">${MI_CHECK} No known vulnerabilities found in scanned dependencies.</div>`;
+			html += `<h2>${MI_REPORT} Vulnerable Packages <span class="count">(0)</span></h2><div class="dep-ok">${MI_CHECK} ${warnings.length ? "Results incomplete; review the dependency check warnings." : "No known vulnerabilities found in scanned dependencies."}</div>`;
 		}
 		if (outdated.length > 0) {
 			html += `<h2>${MI_PACKAGE} Outdated Packages <span class="count">(${outdated.length})</span></h2>`;

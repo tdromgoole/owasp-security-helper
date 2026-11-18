@@ -1,7 +1,7 @@
 {
-	"rulesVersion": "2026.05.2",
-	"lastUpdated": "2026-05-21",
+	"rulesVersion": "2026.11.1",
+	"lastUpdated": "2026-11-17",
 	"owaspCoverage": "OWASP Top 10 (2021) — A01 through A10",
 	"changelogUrl": "https://github.com/tdromgoole/owasp-security-helper/releases",
-	"releaseNotes": "v1.0.0: 8 new rules — PHP-CURL-SSRF, PHP-PHPINFO, PHP-DEBUG-OUTPUT, PHP-SESSION-FIXATION, IV-PY-SQL-FSTRING, IV-PY-DJANGO-CSRF-EXEMPT, IV-PY-DJANGO-ALLOWED-HOSTS, GEN-HARDCODED-CLOUD-KEY (133 rules total)."
+	"releaseNotes": "v1.2.0: Broader dependency coverage, clearer incomplete-check reporting, separate local CVE candidates, and safer PHP finding handling. Includes all 133 security rules."
 }

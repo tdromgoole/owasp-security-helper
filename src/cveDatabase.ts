@@ -368,6 +368,10 @@ CREATE TABLE IF NOT EXISTS cve_records (
   date_updated TEXT,
   description TEXT
 );
+CREATE TABLE IF NOT EXISTS cve_applicability (
+  cve_id TEXT PRIMARY KEY,
+  affected_json TEXT
+);
 CREATE TABLE IF NOT EXISTS cve_affected (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   cve_id TEXT,
@@ -386,6 +390,7 @@ interface CveRawRecord {
 	datePub: string;
 	dateUpd: string;
 	desc: string;
+	applicability: string;
 	affected: Array<{ vendor: string; product: string }>;
 }
 
@@ -422,7 +427,7 @@ function parseCveJson(data: Record<string, unknown>): CveRawRecord {
 			affected.push({ vendor, product });
 		}
 	}
-	return { cveId, state, datePub, dateUpd, desc, affected };
+	return { cveId, state, datePub, dateUpd, desc, affected, applicability: JSON.stringify(cna["affected"] ?? []) };
 }
 
 // ── Public API ────────────────────────────────────────────────────────────────
@@ -686,7 +691,7 @@ export async function downloadBaseline(
 
 	const db = new SQL.Database();
 	db.run(INIT_SQL);
-	db.run("DELETE FROM cve_affected; DELETE FROM cve_records;");
+	db.run("DELETE FROM cve_affected; DELETE FROM cve_records; DELETE FROM cve_applicability;");
 
 	let processed = 0;
 	let lastProgressReport = Date.now();
@@ -718,6 +723,7 @@ export async function downloadBaseline(
 				unknown
 			>;
 			const rec = parseCveJson(data);
+			db.run("INSERT OR REPLACE INTO cve_applicability VALUES (?,?)", [rec.cveId, rec.applicability]);
 			stmtRecord.run([
 				rec.cveId,
 				rec.state,
@@ -899,6 +905,7 @@ export async function updateDeltas(
 		return;
 	}
 	const db = new SQL.Database(fs.readFileSync(dbPath));
+	db.run(INIT_SQL);
 
 	let totalNew = 0;
 	let totalUpdated = 0;
@@ -928,6 +935,7 @@ export async function updateDeltas(
 						unknown
 					>;
 					const rec = parseCveJson(data);
+					db.run("INSERT OR REPLACE INTO cve_applicability VALUES (?,?)", [rec.cveId, rec.applicability]);
 					const exists = db.exec(
 						"SELECT 1 FROM cve_records WHERE cve_id = ?",
 						[rec.cveId],
@@ -1078,7 +1086,7 @@ export async function searchByVendorProduct(
 
 /**
  * Quickly search CVEs by package name — tries the name as both vendor and product.
- * Used by the dependency scanner to augment OSV results with local DB findings.
+ * Used by the dependency scanner for unverified candidates, never confirmed vulnerabilities.
  */
 export async function searchByPackageName(
 	context: vscode.ExtensionContext,

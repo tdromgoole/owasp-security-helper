@@ -1,8 +1,8 @@
 ---
-mode: ask
+name: security-review-file
 description: Review a file for OWASP security issues and summarize all risks
+disable-model-invocation: true
 ---
-
 Please perform a security review of the currently open file with a focus on the OWASP Top 10 (2021) categories, CSP, HTTP headers, and general secure-coding best practices enforced by the OWASP Security Helper extension.
 
 For each issue found:

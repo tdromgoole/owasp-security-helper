@@ -1,3 +1,4 @@
+import { dependencyWarnings } from "./dependencyStatus";
 import * as vscode from "vscode";
 import * as path from "path";
 import { randomFillSync } from "crypto";
@@ -127,6 +128,8 @@ function buildHtml(
 	results: DependencyResult[],
 	nonce: string,
 ): string {
+	const warnings = dependencyWarnings(results);
+	const candidates = results.flatMap((r) => (r.localCandidates ?? []).map((v) => `<div><strong>${escapeHtml(r.name)}</strong>: <a href="${escapeHtml(v.url)}">${escapeHtml(v.id)}</a> ${escapeHtml(v.summary)}</div>`)).join("");
 	const vulnerable = results
 		.filter((r) => r.vulnerabilities.length > 0)
 		.sort(
@@ -157,10 +160,11 @@ function buildHtml(
 
 	const upToDate = results.filter(
 		(r) =>
-			r.vulnerabilities.length === 0 && !r.isOutdated && !r.isDeprecated,
+			r.checkStatus === "checked" && r.latestVersion !== null && !r.localCandidates?.length && r.vulnerabilities.length === 0 && !r.isOutdated && !r.isDeprecated,
 	).length;
 
 	const noIssues =
+		warnings.length === 0 && candidates.length === 0 &&
 		vulnerable.length === 0 &&
 		outdated.length === 0 &&
 		deprecated.length === 0
@@ -174,14 +178,14 @@ function buildHtml(
 
 	const vulnTab =
 		vulnerable.length === 0
-			? `<div class="empty-tab">✅ No packages with known vulnerabilities found.</div>`
+			? `<div class="empty-tab">✅ ${warnings.length ? "Vulnerability results incomplete; review the scan warnings." : "No packages with known vulnerabilities found."}</div>`
 			: vulnerable
 					.map((r) => buildVulnerableCard(r, results.indexOf(r)))
 					.join("");
 
 	const outdatedTab =
 		outdated.length === 0
-			? `<div class="empty-tab">✅ All packages are on the latest version.</div>`
+			? `<div class="empty-tab">✅ No updates identified. Packages with unavailable latest versions require review.</div>`
 			: outdated
 					.map((r) => buildOutdatedCard(r, results.indexOf(r)))
 					.join("");
@@ -307,6 +311,8 @@ function buildHtml(
     <span class="chip chip-ok">✅ Up to date: ${upToDate}</span>
     <span class="chip chip-total">📦 Total: ${results.length}</span>
   </div>
+  ${warnings.length ? `<h2>Incomplete checks</h2><ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul>` : ""}
+  ${candidates ? `<h2>Unverified local CVE candidates</h2><p>Name matches only. Verify ecosystem and affected versions before acting.</p>${candidates}` : ""}
   ${noIssues}
   ${
 		results.length > 0

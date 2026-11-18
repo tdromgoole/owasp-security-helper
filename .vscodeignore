@@ -1,7 +1,9 @@
 # Exclude everything by default, then carve out only what the extension needs
 **
 !out/extension.js
+!out/sql-wasm.wasm
 !package.json
 !LICENSE
 !README.md
+!CHANGELOG.md
 !images/icon.png

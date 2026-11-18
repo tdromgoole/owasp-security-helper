@@ -45,16 +45,6 @@ export const phpInputValidationRules: SecurityRule[] = [
 			"filter_var(), intval(), preg_match(), or htmlspecialchars() before use.",
 		reference:
 			"https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html",
-		priorContextSafe: {
-			// Suppress when the same $_GET key was validated within the preceding 5 lines,
-			// e.g. if (is_numeric($_GET['id'])) { $x = $_GET['id']; }
-			// NOTE: isset/empty are intentionally excluded — they only check existence,
-			// not content, so they do not constitute sufficient validation.
-			lines: 5,
-			safePatterns: [
-				/(?:is_numeric|filter_var|filter_input|intval|floatval|preg_match|is_string|in_array)\s*\(/i,
-			],
-		},
 	},
 
 	{
@@ -82,16 +72,6 @@ export const phpInputValidationRules: SecurityRule[] = [
 			"before any use. Apply type-specific validation (intval, preg_match, etc.).",
 		reference:
 			"https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html",
-		priorContextSafe: {
-			// Suppress when the same $_POST key was validated within the preceding 5 lines,
-			// e.g. if (is_numeric($_POST['id'])) { $x = $_POST['id']; }
-			// NOTE: isset/empty are intentionally excluded — they only check existence,
-			// not content, so they do not constitute sufficient validation.
-			lines: 5,
-			safePatterns: [
-				/(?:is_numeric|filter_var|filter_input|intval|floatval|preg_match|is_string|in_array)\s*\(/i,
-			],
-		},
 	},
 
 	// ── filter_var / filter_input misuse ─────────────────────────────────────

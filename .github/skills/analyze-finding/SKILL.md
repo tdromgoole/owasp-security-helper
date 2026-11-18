@@ -1,8 +1,8 @@
 ---
-mode: ask
+name: analyze-finding
 description: Analyze a specific OWASP Security Helper finding and explain the risk and fix
+disable-model-invocation: true
 ---
-
 I have an OWASP Security Helper diagnostic in my code. Please analyze this finding and help me fix it.
 
 **Rule:** ${input:ruleId} — ${input:ruleTitle}

@@ -1,8 +1,8 @@
 {
 	"name": "owasp-security-helper",
 	"displayName": "OWASP Security Helper",
-	"description": "Detects insecure coding practices with OWASP Top 10 rules, Content Security Policy, HTTP security headers, PHP/JS/TS/Python input validation, and file upload patterns — inline diagnostics, quick fixes, and a security report panel.",
-	"version": "1.1.0",
+	"description": "Find common security risks in your code and dependencies, review clear reports, and get fix guidance with GitHub Copilot.",
+	"version": "1.2.0",
 	"publisher": "ThomasDromgoole",
 	"repository": {
 		"type": "git",
@@ -14,24 +14,24 @@
 	"icon": "images/icon.png",
 	"categories": [
 		"Linters",
-		"AI",
-		"Other"
+		"AI"
 	],
 	"keywords": [
 		"owasp",
 		"security",
-		"csp",
-		"content security policy",
-		"secure coding",
 		"vulnerability",
-		"injection",
-		"xss",
-		"csrf",
-		"php",
+		"dependency scanning",
 		"cve",
-		"ai",
+		"secure coding",
+		"javascript",
+		"typescript",
+		"python",
+		"php",
+		"csp",
+		"xss",
+		"sql injection",
 		"copilot",
-		"github copilot"
+		"static analysis"
 	],
 	"activationEvents": [
 		"onLanguage:javascript",
@@ -254,14 +254,15 @@
 		}
 	},
 	"scripts": {
-		"vscode:prepublish": "npm run clean && npm run bundle",
+		"vscode:prepublish": "npm run clean && npm run compile && npm run bundle && npm run check:package",
 		"bundle": "esbuild src/extension.ts --bundle --outfile=out/extension.js --external:vscode --format=cjs --platform=node --minify && npm run copyWasm",
 		"clean": "node -e \"require('fs').readdirSync('out', {withFileTypes:true}).forEach(f => { const p = 'out/' + f.name; if (f.isDirectory()) require('fs').rmSync(p, {recursive:true}); else if (f.name !== '.gitkeep') require('fs').unlinkSync(p); })\" || true",
 		"copyWasm": "node -e \"require('fs').copyFileSync('node_modules/sql.js/dist/sql-wasm.wasm', 'out/sql-wasm.wasm')\"",
 		"compile": "tsc -p ./ && npm run copyWasm",
 		"watch": "tsc -watch -p ./",
-		"test": "npm run compile && node out/test/rules.test.js",
+		"test": "npm run compile && node out/test/rules.test.js && node --test tests/*.cjs",
 		"lint": "eslint src --ext ts",
+		"check:package": "node scripts/check-package.cjs",
 		"package": "vsce package"
 	},
 	"devDependencies": {

@@ -57,79 +57,6 @@ function shouldNotMatch(ruleId: string, line: string): void {
 	}
 }
 
-// ── priorContextSafe helpers ──────────────────────────────────────────────────
-// Replicates the suppression logic in diagnosticProvider.ts so we can test it
-// without needing the VS Code API.
-
-function contextSuppressed(
-	rule: SecurityRule,
-	lines: string[],
-	targetIdx: number,
-): boolean {
-	if (!rule.priorContextSafe) {
-		return false;
-	}
-	const { lines: ctxLines, safePatterns } = rule.priorContextSafe;
-	const lineText = lines[targetIdx];
-	const keyRef = /\$_(?:GET|POST|REQUEST)\s*\[[^\]]+\]/i.exec(lineText)?.[0];
-	if (!keyRef) {
-		return false;
-	}
-	const start = Math.max(0, targetIdx - ctxLines);
-	for (let ci = start; ci < targetIdx; ci++) {
-		const ctxLine = lines[ci];
-		if (ctxLine.includes(keyRef)) {
-			for (const sp of safePatterns) {
-				sp.lastIndex = 0;
-				if (sp.test(ctxLine)) {
-					return true;
-				}
-			}
-		}
-	}
-	return false;
-}
-
-function shouldSuppressContext(
-	ruleId: string,
-	lines: string[],
-	targetIdx: number,
-): void {
-	const rule = ruleFor(ruleId);
-	if (!matchesAny(rule, lines[targetIdx])) {
-		passed++; // pattern doesn't fire at all — suppression is moot
-		return;
-	}
-	if (contextSuppressed(rule, lines, targetIdx)) {
-		passed++;
-	} else {
-		failed++;
-		failures.push(
-			`FAIL [${ruleId}] Expected context suppression but got none:\n  ${lines[targetIdx]}`,
-		);
-	}
-}
-
-function shouldNotSuppressContext(
-	ruleId: string,
-	lines: string[],
-	targetIdx: number,
-): void {
-	const rule = ruleFor(ruleId);
-	if (!matchesAny(rule, lines[targetIdx])) {
-		passed++; // pattern doesn't fire at all — no suppression needed
-		return;
-	}
-	if (!contextSuppressed(rule, lines, targetIdx)) {
-		passed++;
-	} else {
-		failed++;
-		failures.push(
-			`FAIL [${ruleId}] Expected NO context suppression but finding was suppressed:\n  ${lines[targetIdx]}`,
-		);
-	}
-}
-
 // ── A01: Directory Traversal ──────────────────────────────────────────────────
 
 shouldMatch("A01-DIRECTORY-TRAVERSAL", "fs.readFile(req.query.filepath)");
@@ -479,39 +406,6 @@ assert.strictEqual(
 	postMsgRule.severity,
 	"info",
 	"JS-POSTMESSAGE-NO-ORIGIN should be info severity after false-positive fix",
-);
-
-// ── priorContextSafe context-aware suppression ────────────────────────────────
-
-// Same key validated with a real validator in prior context → suppress
-shouldSuppressContext(
-	"PHP-IV-RAW-POST",
-	["if (is_numeric($_POST['id'])) {", "  $user_id = $_POST['id'];"],
-	1,
-);
-
-// isset only (existence check, not a real validator) → do NOT suppress
-shouldNotSuppressContext(
-	"PHP-IV-RAW-POST",
-	["if (isset($_POST['id'])) {", "  $user_id = $_POST['id'];"],
-	1,
-);
-
-// Different key validated → do NOT suppress the un-validated key
-shouldNotSuppressContext(
-	"PHP-IV-RAW-POST",
-	["if (is_numeric($_POST['email'])) {", "  $user_id = $_POST['id'];"],
-	1,
-);
-
-// filter_var in prior context for same key (GET) → suppress
-shouldSuppressContext(
-	"PHP-IV-RAW-GET",
-	[
-		"if (filter_var($_GET['page'], FILTER_VALIDATE_INT)) {",
-		"  $page = $_GET['page'];",
-	],
-	1,
 );
 
 // ── New rules: PHP ────────────────────────────────────────────────────────────

@@ -5,6 +5,34 @@ This project uses [calendar versioning](https://calver.org/) for its rule set (`
 
 ---
 
+## [1.2.0] — 2026-11-17
+
+### Added
+
+- Broader dependency checks for nested and transitive npm packages, plus Composer lockfiles, including development dependencies.
+- Clear warnings when vulnerability lookups fail or an exact dependency version is unavailable.
+- A separate section for local CVE matches that need manual review before they can be treated as vulnerabilities.
+- Regression tests for dependency scans, reports, and PHP findings, with Windows and Linux CI for tests, lint, and packaging.
+
+### Changed
+
+- Dependency checks use locked or pinned versions instead of treating version ranges as installed versions.
+- PHP findings remain visible when validation appears on nearby lines. Reviewed findings can still be suppressed with an explicit justification.
+- New CVE baseline imports and delta updates retain affected-version metadata for future review. Existing records gain this metadata when reimported or updated.
+- Rewrote the README around everyday use, features, and understanding scan results.
+- Refined Marketplace categories, search keywords, and the extension description.
+- Synchronized the bundled rule version and update manifest at `2026.11.1`; coverage remains 133 rules.
+
+### Fixed
+
+- Included the SQLite WASM runtime in the installed extension so the local CVE database can load.
+- Prevented failed vulnerability lookups from appearing as completed, clean checks.
+- Prevented local package-name matches from being counted as confirmed vulnerabilities without version and ecosystem verification.
+- Added type checking and required-file validation to packaging, and included the changelog in the extension package.
+- Removed duplicated README content and outdated claims about bundled workspace prompts.
+
+---
+
 ## [1.1.0] — 2026-06-07
 
 ### Added
