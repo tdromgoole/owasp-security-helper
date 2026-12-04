@@ -133,6 +133,8 @@ test('offline, HTTP errors and malformed responses render incomplete checks in b
     responseMode = mode;
     const results = await scanDependencies();
     assert.equal(results[0].checkStatus, 'failed');
+    assert.match(results[0].checkError, /Offline|HTTP 503|Incomplete OSV/);
+    assert.ok(Number.isFinite(Date.parse(results[0].checkedAt)));
     DependencyPanel.show({}, results);
     SecurityReportPanel.show({}, [], 0, 0, false, results);
     for (const panel of panels.values()) {
@@ -192,7 +194,46 @@ test('local CVE name matches remain unverified candidates', async (t) => {
   const results = await scanDependencies({ extensionContext: { globalStorageUri: { fsPath: dir } } });
   assert.equal(results[0].vulnerabilities.length, 0);
   assert.equal(results[0].localCandidates[0].id, 'CVE-TEST');
+  assert.equal(results[0].localCandidates[0].source, 'CVE List V5 (name match)');
+  assert.equal(results[0].localDatabase.status, 'available');
+  assert.equal(results[0].localDatabase.lastUpdated, null);
   DependencyPanel.show({}, results);
   SecurityReportPanel.show({}, [], 0, 0, false, results);
   for (const panel of panels.values()) assert.match(panel.webview.html, /Unverified local CVE candidates/);
+});
+
+test('npm dependency chains use declared edges with hoisting and nested version resolution', async (t) => {
+  fixture(t, {
+    'package.json': { dependencies: { app: '^1', branch: '^2' }, optionalDependencies: { optional: '^1' } },
+    'package-lock.json': { lockfileVersion: 3, packages: {
+      '': { name: 'project' },
+      'node_modules/app': { version: '1.0.0', dependencies: { 'vulnerable-transitive': '*' } },
+      'node_modules/branch': { version: '2.0.0', dependencies: { 'vulnerable-transitive': '*', app: '*' } },
+      'node_modules/vulnerable-transitive': { version: '2.0.0' },
+      'node_modules/app/node_modules/vulnerable-transitive': { version: '1.0.0' },
+      'node_modules/optional': { version: '1.0.0' },
+      'node_modules/orphan': { version: '3.0.0' },
+    } },
+  });
+  const results = await scanDependencies();
+  const nested = results.find(r => r.name === 'vulnerable-transitive' && r.resolvedVersion === '1.0.0');
+  const hoisted = results.find(r => r.name === 'vulnerable-transitive' && r.resolvedVersion === '2.0.0');
+  assert.deepEqual(nested.dependencyPath, ['app@1.0.0', 'vulnerable-transitive@1.0.0']);
+  assert.deepEqual(hoisted.dependencyPath, ['branch@2.0.0', 'vulnerable-transitive@2.0.0']);
+  assert.equal(nested.installationLocation, 'node_modules/app/node_modules/vulnerable-transitive');
+  assert.equal(results.find(r => r.name === 'orphan').dependencyPath, undefined);
+  assert.deepEqual(results.find(r => r.name === 'optional').dependencyPath, ['optional@1.0.0']);
+  assert.equal(nested.versionSource, 'lockfile');
+  assert.equal(nested.vulnerabilities[0].source, 'OSV');
+  assert.ok(Number.isFinite(Date.parse(nested.checkedAt)));
+  DependencyPanel.show({}, results);
+  SecurityReportPanel.show({}, [], 0, 0, false, results);
+  for (const panel of panels.values()) {
+    assert.match(panel.webview.html, /Dependency scan coverage/);
+    assert.match(panel.webview.html, /OSV checks completed/);
+    assert.match(panel.webview.html, /Project → app@1.0.0 → vulnerable-transitive@1.0.0/);
+    assert.match(panel.webview.html, /Dependency chain unavailable/);
+    assert.match(panel.webview.html, /OSV lookup time/);
+    assert.match(panel.webview.html, /Runtime installations are not inspected/);
+  }
 });

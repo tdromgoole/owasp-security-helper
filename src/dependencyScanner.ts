@@ -10,6 +10,7 @@ export interface DependencyVuln {
 	summary: string;
 	severity: "critical" | "high" | "medium" | "low" | "unknown";
 	url: string;
+	source?: "OSV" | "CVE List V5 (name match)";
 }
 
 export interface DependencyResult {
@@ -19,6 +20,12 @@ export interface DependencyResult {
 	/** Exact locked or pinned version; empty when resolution is unavailable. */
 	resolvedVersion: string;
 	checkStatus: "checked" | "failed" | "unresolved";
+	checkError?: string;
+	checkedAt?: string;
+	versionSource?: "lockfile" | "manifest pin" | "unresolved";
+	installationLocation?: string;
+	dependencyPath?: string[];
+	localDatabase?: { status: "available" | "not downloaded" | "unavailable" | "not used"; lastUpdated: string | null; candidateLookup: "attempted" | "failed" | "not run"; staleAfterDays?: number };
 	/** Name-only local matches require manual applicability review. */
 	localCandidates: DependencyVuln[];
 	latestVersion: string | null;
@@ -193,6 +200,7 @@ async function parsePackageJson(
 		for (const section of [
 			"dependencies",
 			"devDependencies",
+			"optionalDependencies",
 			"peerDependencies",
 		]) {
 			const obj = raw[section];
@@ -215,18 +223,54 @@ async function parsePackageJson(
 	}
 }
 
+interface LockedDep { name: string; version: string; installationLocation?: string; dependencyPath?: string[]; }
+
 /** Includes nested packages and multiple installed versions of the same name. */
 async function parsePackageLock(
 	lockPath: string,
-): Promise<Array<{ name: string; version: string }>> {
+	declaredNames: string[] = [],
+): Promise<LockedDep[]> {
 	const raw = JSON.parse(await fs.promises.readFile(lockPath, "utf8"));
-	const deps: Array<{ name: string; version: string }> = [];
+	const deps: LockedDep[] = [];
 	if (raw.packages) {
-		for (const [key, val] of Object.entries<{ name?: string; version?: string; link?: boolean }>(raw.packages)) {
+		const packages = raw.packages as Record<string, { name?: string; version?: string; link?: boolean; dependencies?: Record<string, string>; optionalDependencies?: Record<string, string> }>;
+		const resolve = (from: string, name: string): string | undefined => {
+			let location = from;
+			while (true) {
+				const candidate = (location ? location + "/" : "") + "node_modules/" + name;
+				if (packages[candidate] && !packages[candidate].link) { return candidate; }
+				if (!location) { return undefined; }
+				location = path.posix.dirname(location);
+				if (location === ".") { location = ""; }
+				if (path.posix.basename(location) === "node_modules") {
+					location = path.posix.dirname(location);
+					if (location === ".") { location = ""; }
+				}
+			}
+		};
+		const paths = new Map<string, string[]>();
+		const queue: string[] = [];
+		for (const name of declaredNames) {
+			const location = resolve("", name);
+			if (location && !paths.has(location)) { paths.set(location, [`${name}@${packages[location].version ?? "?"}`]); queue.push(location); }
+		}
+		for (let i = 0; i < queue.length; i++) {
+			const location = queue[i];
+			const pkg = packages[location];
+			for (const name of Object.keys({ ...pkg.dependencies, ...pkg.optionalDependencies })) {
+				const child = resolve(location, name);
+				if (child && !paths.has(child)) {
+					paths.set(child, [...paths.get(location)!, `${name}@${packages[child].version ?? "?"}`]); queue.push(child);
+				}
+			}
+		}
+		for (const [key, val] of Object.entries(packages)) {
 			if (key.includes("node_modules/") && val.version && !val.link) {
 				deps.push({
 					name: val.name ?? key.slice(key.lastIndexOf("node_modules/") + "node_modules/".length),
 					version: val.version,
+					installationLocation: key,
+					dependencyPath: paths.get(key),
 				});
 			}
 		}
@@ -427,6 +471,7 @@ async function queryOsvBatch(
 		version: string;
 		ecosystem: string;
 	}>,
+	errors: Map<number, string>,
 ): Promise<Map<number, DependencyVuln[]>> {
 	const resultMap = new Map<number, DependencyVuln[]>();
 	if (queries.length === 0) {
@@ -462,6 +507,7 @@ async function queryOsvBatch(
 					(r.vulns ?? []).map(
 						(v): DependencyVuln => ({
 							id: v.id,
+							source: "OSV",
 							summary: v.summary ?? v.id,
 							severity: osvSeverity(v),
 							url:
@@ -472,8 +518,8 @@ async function queryOsvBatch(
 					),
 				);
 			});
-		} catch {
-			/* OSV unavailable — chunk returns no results */
+		} catch (error) {
+			for (const query of chunk) { errors.set(query.idx, error instanceof Error ? error.message : String(error)); }
 		}
 	}
 	return resultMap;
@@ -664,6 +710,8 @@ export async function scanDependencies(
 		resolvedVersion: string;
 		ecosystem: "npm" | "pypi" | "packagist";
 		sourceFile: string;
+		installationLocation?: string;
+		dependencyPath?: string[];
 	};
 	const rawDeps: RawDep[] = [];
 
@@ -677,10 +725,10 @@ export async function scanDependencies(
 			const ecosystem = npm ? "npm" : "packagist";
 			const declared = await (npm ? parsePackageJson(filePath) : parseComposerJson(filePath));
 			const lockPath = path.join(dir, npm ? "package-lock.json" : "composer.lock");
-			let locked: Array<{ name: string; version: string }> = [];
+			let locked: LockedDep[] = [];
 			if (fs.existsSync(lockPath)) {
 				// A malformed lockfile must not silently become an apparently clean scan.
-				locked = await (npm ? parsePackageLock(lockPath) : parseComposerLock(lockPath));
+				locked = await (npm ? parsePackageLock(lockPath, declared.map(dep => dep.name)) : parseComposerLock(lockPath));
 			}
 			for (const dep of locked) {
 				rawDeps.push({
@@ -751,7 +799,9 @@ export async function scanDependencies(
 		}))
 		.filter((q) => /^\d/.test(q.version)); // only proper semver versions
 
-	const vulnMap = await queryOsvBatch(osvQueries);
+	const checkErrors = new Map<number, string>();
+	const vulnMap = await queryOsvBatch(osvQueries, checkErrors);
+	const checkedAt = new Date().toISOString();
 	if (token?.isCancellationRequested) {
 		return [];
 	}
@@ -800,12 +850,15 @@ export async function scanDependencies(
 
 	// 5. Augment with local CVE DB (if available and not cancelled)
 	const localCveMap = new Map<number, DependencyVuln[]>();
+	let localDatabase: NonNullable<DependencyResult["localDatabase"]> = { status: extensionContext ? "unavailable" : "not used", lastUpdated: null, candidateLookup: "not run" };
+	const localFailed = new Set<number>();
 	if (extensionContext && !token?.isCancellationRequested) {
 		report("Cross-referencing local CVE database…");
 		try {
 			const { searchByPackageName, getStatus } =
 				await import("./cveDatabase");
 			const dbStatus = getStatus(extensionContext);
+			localDatabase = { status: dbStatus.downloaded ? "available" : "not downloaded", lastUpdated: dbStatus.lastUpdated, staleAfterDays: vscode.workspace.getConfiguration("owaspHelper").get<number>("cveStalenessDays", 7), candidateLookup: dbStatus.downloaded ? "attempted" : "not run" };
 			if (dbStatus.downloaded) {
 				const localTasks = rawDeps.map((dep, idx) => async () => {
 					if (token?.isCancellationRequested) {
@@ -824,6 +877,7 @@ export async function scanDependencies(
 								.filter((r) => !existing.has(r.cveId))
 								.map((r) => ({
 									id: r.cveId,
+									source: "CVE List V5 (name match)" as const,
 									summary: "Unverified name match; affected version and ecosystem must be reviewed. " + (r.description.slice(0, 200) || r.cveId),
 									severity: "unknown" as const,
 									url: `https://www.cve.org/CVERecord?id=${encodeURIComponent(r.cveId)}`,
@@ -833,7 +887,7 @@ export async function scanDependencies(
 							}
 						}
 					} catch {
-						/* local DB unavailable — skip gracefully */
+						localFailed.add(idx);
 					}
 				});
 				await withConcurrency(localTasks, 4);
@@ -853,6 +907,12 @@ export async function scanDependencies(
 		const localVulns = localCveMap.get(i) ?? [];
 		return {
 			name: dep.name,
+			checkError: checkErrors.get(i),
+			checkedAt,
+			versionSource: !dep.resolvedVersion ? "unresolved" as const : /(?:package-lock\.json|composer\.lock|poetry\.lock|Pipfile\.lock)$/.test(dep.sourceFile) ? "lockfile" as const : "manifest pin" as const,
+			installationLocation: dep.installationLocation,
+			dependencyPath: dep.dependencyPath,
+			localDatabase: { ...localDatabase, candidateLookup: localFailed.has(i) ? "failed" as const : localDatabase.candidateLookup },
 			requestedVersion: dep.version,
 			resolvedVersion: dep.resolvedVersion,
 			latestVersion: latest,

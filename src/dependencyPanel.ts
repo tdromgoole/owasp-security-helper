@@ -1,3 +1,4 @@
+import { dependencyTransparencyHtml } from "./dependencyTransparency";
 import { dependencyWarnings } from "./dependencyStatus";
 import * as vscode from "vscode";
 import * as path from "path";
@@ -119,7 +120,7 @@ function buildEolCard(r: DependencyResult, idx: number): string {
         <button class="open-btn" data-file="${escapeHtml(r.sourceFile)}">Open ${escapeHtml(path.basename(r.sourceFile))} ↗</button>
       </div>
       <div class="eol-reason">${escapeHtml(r.deprecationReason ?? "No longer maintained")}</div>
-      <div class="eol-warning">⚠️ CVE feeds do not investigate unsupported version ranges. This package may be affected by vulnerabilities that will never receive an official CVE advisory or scanner alert — upgrade or replace it to restore coverage.</div>
+      <div class="eol-warning">Unsupported packages may lack security fixes. An empty advisory result does not establish safety; review upgrade or replacement options.</div>
     </div>`;
 }
 
@@ -194,10 +195,8 @@ function buildHtml(
 		deprecated.length === 0
 			? `<div class="empty-tab">✅ No deprecated or end-of-life packages detected.</div>`
 			: `<div class="eol-explainer">
-          <strong>The EOL blind spot:</strong> CVE feeds only investigate actively maintained version ranges.
-          Packages below are deprecated or past end-of-life — even if no CVE lists them as affected,
-          ~80% of vulnerabilities in supported versions also affect EOL versions that were never
-          officially investigated. These packages carry hidden risk your vulnerability scanner cannot see.
+          <strong>Maintenance status:</strong> These packages are deprecated or past end-of-life.
+          They may no longer receive security fixes. Review upgrade or replacement options even when no advisory matches.
         </div>` +
 				deprecated
 					.map((r) => buildEolCard(r, results.indexOf(r)))
@@ -311,6 +310,7 @@ function buildHtml(
     <span class="chip chip-ok">✅ Up to date: ${upToDate}</span>
     <span class="chip chip-total">📦 Total: ${results.length}</span>
   </div>
+  ${dependencyTransparencyHtml(results)}
   ${warnings.length ? `<h2>Incomplete checks</h2><ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul>` : ""}
   ${candidates ? `<h2>Unverified local CVE candidates</h2><p>Name matches only. Verify ecosystem and affected versions before acting.</p>${candidates}` : ""}
   ${noIssues}

@@ -56,4 +56,7 @@ export interface SecurityFinding {
 	 * Contains the justification text from that comment.
 	 */
 	justification?: string;
+	/** Source reviewed at scan time; used to reject stale suppressions. */
+	reviewedSource?: string;
+	documentLevel?: boolean;
 }

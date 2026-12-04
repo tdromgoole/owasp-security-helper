@@ -1,3 +1,5 @@
+import { comparisonHtml, ScanComparison } from "./scanBaseline";
+import { findingDetailsHtml } from "./findingDetails";
 import * as fs from "fs";
 import * as path from "path";
 import { SecurityFinding, Severity } from "./types";
@@ -44,8 +46,7 @@ function buildFindingRow(f: SecurityFinding, workspaceRoot: string): string {
 					${ref}
 				</div>
 				<div class="title">${escapeHtml(f.rule.title)}</div>
-				<div class="desc">${escapeHtml(f.rule.description)}</div>
-				<code class="matched">${escapeHtml(truncateMatch(f.matchedText))}</code>
+				${findingDetailsHtml(f)}
 				${fix}
 				<div class="category">Category: ${escapeHtml(f.rule.category)}</div>
 			</div>`;
@@ -106,6 +107,7 @@ function buildReportHtml(
 	scannedCount: number,
 	skippedCount: number,
 	generatedAt: Date,
+	comparison?: ScanComparison,
 ): string {
 	const activeFindings = findings.filter((f) => !f.justification);
 	const mitigatedFindings = findings.filter((f) => !!f.justification);
@@ -229,6 +231,7 @@ function buildReportHtml(
 </head>
 <body>
 	<h1>OWASP Security Report</h1>
+	${comparisonHtml(comparison)}
 	<div class="meta">Generated: ${escapeHtml(dateStr)} &nbsp;|&nbsp; Scanned: <strong>${scannedCount}</strong> file(s)${skippedCount > 0 ? ` &nbsp;|&nbsp; <span style="color:#d35400">${skippedCount} skipped</span>` : ""}</div>
 	<div class="summary-bar">
 		<span class="summary-chip chip-critical">🔴 Critical: ${critical.length}</span>
@@ -287,9 +290,12 @@ interface SavedFinding {
 	matchedText: string;
 	filePath: string;
 	justification?: string;
+	reviewedSource?: string;
+	documentLevel?: boolean;
 }
 
 interface SavedReport {
+	comparison?: ScanComparison;
 	scannedCount: number;
 	skippedCount: number;
 	findings: SavedFinding[];
@@ -300,6 +306,7 @@ export function writeSecurityReport(
 	workspaceRoot: string,
 	scannedCount: number,
 	skippedCount: number,
+	comparison?: ScanComparison,
 ): string {
 	const reportDir = path.join(workspaceRoot, ".securityReport");
 	fs.mkdirSync(reportDir, { recursive: true });
@@ -318,11 +325,13 @@ export function writeSecurityReport(
 		scannedCount,
 		skippedCount,
 		now,
+		comparison,
 	);
 	fs.writeFileSync(htmlPath, html, "utf8");
 
 	// Companion JSON — used by the "Open in Report Panel" context-menu command.
 	const saved: SavedReport = {
+		comparison,
 		scannedCount,
 		skippedCount,
 		findings: findings.map((f) => ({
@@ -342,6 +351,8 @@ export function writeSecurityReport(
 			matchedText: f.matchedText,
 			filePath: f.filePath,
 			justification: f.justification,
+			reviewedSource: f.reviewedSource,
+			documentLevel: f.documentLevel,
 		})),
 	};
 	fs.writeFileSync(jsonPath, JSON.stringify(saved, null, 2), "utf8");
@@ -362,6 +373,7 @@ function buildMarkdownReport(
 	scannedCount: number,
 	skippedCount: number,
 	generatedAt: Date,
+	comparison?: ScanComparison,
 ): string {
 	const activeFindings = findings.filter((f) => !f.justification);
 	const mitigatedFindings = findings.filter((f) => !!f.justification);
@@ -384,6 +396,17 @@ function buildMarkdownReport(
 	const lines: string[] = [];
 
 	lines.push("# OWASP Security Report", "");
+	if (comparison) {
+		lines.push("## Changes since baseline", "");
+		if (comparison.state === "ready") {
+			lines.push(`Baseline: ${comparison.baselineDate}`, "");
+			for (const [label, entries] of [["New findings", comparison.newFindings], ["Existing findings", comparison.existing], ["Resolved findings", comparison.resolved], ["Not evaluated or suppressed", comparison.notEvaluated]] as const) {
+				lines.push(`### ${label}: ${entries.length}`, "");
+				for (const entry of entries) { lines.push(`- ${escapeMd(entry.ruleId)}: ${escapeMd(entry.title)} — ${escapeMd(entry.file)}:${entry.line + 1}`); }
+				lines.push("");
+			}
+		} else { lines.push(escapeMd(comparison.message ?? "No scan baseline saved."), ""); }
+	}
 	lines.push(
 		`**Generated:** ${dateStr}  |  **Scanned:** ${scannedCount} file(s)` +
 			(skippedCount > 0 ? `  |  **Skipped:** ${skippedCount}` : ""),
@@ -475,6 +498,7 @@ export function writeMarkdownReport(
 	workspaceRoot: string,
 	scannedCount: number,
 	skippedCount: number,
+	comparison?: ScanComparison,
 ): string {
 	const reportDir = path.join(workspaceRoot, ".securityReport");
 	fs.mkdirSync(reportDir, { recursive: true });
@@ -491,6 +515,7 @@ export function writeMarkdownReport(
 		scannedCount,
 		skippedCount,
 		now,
+		comparison,
 	);
 	fs.writeFileSync(mdPath, md, "utf8");
 	return mdPath;
@@ -502,6 +527,7 @@ export function writeMarkdownReport(
  */
 export function loadSavedReport(htmlPath: string): {
 	findings: SecurityFinding[];
+	comparison?: ScanComparison;
 	scannedCount: number;
 	skippedCount: number;
 } {
@@ -522,9 +548,12 @@ export function loadSavedReport(htmlPath: string): {
 		matchedText: f.matchedText,
 		filePath: f.filePath,
 		justification: f.justification,
+		reviewedSource: f.reviewedSource,
+		documentLevel: f.documentLevel,
 	}));
 	return {
 		findings,
+		comparison: raw.comparison,
 		scannedCount: raw.scannedCount,
 		skippedCount: raw.skippedCount,
 	};

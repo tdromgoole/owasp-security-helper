@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { suppressionReason, suppressionSource } from "./suppressions";
 import { ALL_RULES } from "./rules";
 import { SecurityFinding, Severity } from "./types";
 
@@ -55,17 +56,22 @@ function getIgnoreJustification(
 	document: vscode.TextDocument,
 	lineIdx: number,
 	ruleId: string,
+	source: string,
+	documentLevel = false,
 ): string | undefined {
-	// For line-0 findings (document-level missing-header rules), check whether
-	// line 0 itself is an owasp-ignore comment so the finding can be suppressed
-	// by placing the comment at the very top of the file.
-	const checkIdx = lineIdx === 0 ? 0 : lineIdx - 1;
-	const prevLine = document.lineAt(checkIdx).text.trim();
-	const m = prevLine.match(
-		/^(?:\/\/|#)\s*owasp-ignore:\s*([A-Z0-9_-]+)\s*(?:--\s*(.*))?$/i,
-	);
-	if (m && m[1].toUpperCase() === ruleId.toUpperCase()) {
-		return m[2]?.trim() || "(no justification provided)";
+	const candidates: number[] = [];
+	if (documentLevel) {
+		for (let index = 0; index < Math.min(document.lineCount, 20); index++) { candidates.push(index); }
+	} else {
+		// Multiple reviewed rules can be suppressed above the same source line.
+		for (let index = lineIdx - 1; index >= 0; index--) {
+			if (!/^\s*(?:\/\/|#|<!--)\s*owasp-ignore:/i.test(document.lineAt(index).text)) { break; }
+			candidates.push(index);
+		}
+	}
+	for (const index of candidates) {
+		const reason = suppressionReason(document.lineAt(index).text, ruleId, source);
+		if (reason) { return reason; }
 	}
 	return undefined;
 }
@@ -121,6 +127,7 @@ export function scanDocument(document: vscode.TextDocument): SecurityFinding[] {
 						document,
 						lineIdx,
 						rule.id,
+						rawLine,
 					);
 					findings.push({
 						rule,
@@ -128,6 +135,7 @@ export function scanDocument(document: vscode.TextDocument): SecurityFinding[] {
 						startChar,
 						endChar,
 						matchedText: match[0],
+						reviewedSource: rawLine,
 						filePath,
 						justification,
 					});
@@ -168,13 +176,15 @@ export function scanDocument(document: vscode.TextDocument): SecurityFinding[] {
 		}
 		rule.documentMustMatch.lastIndex = 0;
 		if (!rule.documentMustMatch.test(fullText)) {
-			const justification = getIgnoreJustification(document, 0, rule.id);
+			const justification = getIgnoreJustification(document, 0, rule.id, suppressionSource(fullText, 0, true), true);
 			findings.push({
 				rule,
 				line: 0,
 				startChar: 0,
 				endChar: 0,
 				matchedText: "(header not found in this file)",
+				reviewedSource: suppressionSource(fullText, 0, true),
+				documentLevel: true,
 				filePath,
 				justification,
 			});

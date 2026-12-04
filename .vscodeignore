@@ -1,6 +1,7 @@
 # Exclude everything by default, then carve out only what the extension needs
 **
 !out/extension.js
+!out/cveWorker.js
 !out/sql-wasm.wasm
 !package.json
 !LICENSE

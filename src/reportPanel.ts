@@ -1,6 +1,10 @@
+import { dependencyTransparencyHtml } from "./dependencyTransparency";
+import { comparisonHtml, ScanComparison } from "./scanBaseline";
+import { findingDetailsHtml } from "./findingDetails";
 import { dependencyWarnings } from "./dependencyStatus";
 import * as path from "path";
 import * as vscode from "vscode";
+import { suppressFinding } from "./suppressFinding";
 import { randomFillSync } from "crypto";
 import { SecurityFinding, Severity } from "./types";
 import { DependencyResult, versionBumpType } from "./dependencyScanner";
@@ -58,6 +62,7 @@ function buildHtml(
 	depResults?: DependencyResult[],
 	cancelled?: boolean,
 	cveStatus?: CveDbStatus,
+	comparison?: ScanComparison,
 ): string {
 	const critical = findings.filter((f) => f.rule.severity === "critical");
 	const warning = findings.filter((f) => f.rule.severity === "warning");
@@ -134,8 +139,7 @@ function buildHtml(
 						${ref}
 					</div>
 					<div class="title">${escapeHtml(f.rule.title)}</div>
-					<div class="desc">${escapeHtml(f.rule.description)}</div>
-					<code class="matched">${escapeHtml(truncateMatch(f.matchedText))}</code>
+					${findingDetailsHtml(f)}
 					${fix}
 					<div class="category">Category: ${escapeHtml(f.rule.category)}</div>
 				</div>`;
@@ -257,7 +261,8 @@ function buildHtml(
 			);
 		const warnings = dependencyWarnings(results);
 	const candidates = results.flatMap((r) => (r.localCandidates ?? []).map((v) => `<div><strong>${escapeHtml(r.name)}</strong>: <a href="${escapeHtml(v.url)}">${escapeHtml(v.id)}</a> ${escapeHtml(v.summary)}</div>`)).join("");
-		let html = warnings.length ? `<h2>Incomplete dependency checks</h2><ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul>` : "";
+		let html = dependencyTransparencyHtml(results);
+		html += warnings.length ? `<h2>Incomplete dependency checks</h2><ul>${warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ul>` : "";
 		if (candidates) { html += `<h2>Unverified local CVE candidates</h2><p>Name matches only. Verify ecosystem and affected versions before acting.</p>${candidates}`; }
 		if (vulnerable.length > 0) {
 			html += `<h2>${MI_REPORT} Vulnerable Packages <span class="count">(${vulnerable.length})</span></h2>`;
@@ -332,7 +337,7 @@ function buildHtml(
 	// ── CVE database status banner ────────────────────────────────────────────
 	let cveBanner = "";
 	if (cveStatus && !cveStatus.downloaded) {
-		cveBanner = `<div class="cve-banner cve-banner-error">${MI_ALERT} CVE database not downloaded — dependency vulnerability scanning is unavailable. <button class="cve-banner-btn" id="cve-open-btn">Download CVE Database</button></div>`;
+		cveBanner = `<div class="cve-banner cve-banner-error">${MI_ALERT} Local CVE database not downloaded — local name-match candidates are unavailable. Online OSV checks run independently. <button class="cve-banner-btn" id="cve-open-btn">Download CVE Database</button></div>`;
 	} else if (cveStatus?.lastUpdated) {
 		const lastUpdatedDate = new Date(cveStatus.lastUpdated);
 		const stalenessDays = vscode.workspace
@@ -541,10 +546,12 @@ function buildHtml(
 	<div class="report-title-row">
 		<h1>OWASP Security Report</h1>
 		<div class="export-btns">
+			${comparison ? '<button class="pdf-btn" id="baseline-btn">Save Latest Scan Baseline</button>' : ""}
 			<button class="pdf-btn" id="md-btn"><svg class="pdf-btn-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm-1 7V3.5L18.5 9H13zm-2 8l-2.5-2.5 1.41-1.41L10 14.17l3.59-3.58L15 12l-4 4zm1-4.5V10h2v4h1.5l-2.5 2.5L9 14h1.5z"/></svg>Export to Markdown</button>
 			<button class="pdf-btn" id="pdf-btn"><svg class="pdf-btn-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M20 2H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-8.5 7.5c0 .83-.67 1.5-1.5 1.5H9v2H7.5V7H10c.83 0 1.5.67 1.5 1.5v1zm5 2c0 .83-.67 1.5-1.5 1.5h-2.5V7H15c.83 0 1.5.67 1.5 1.5v3zm4-3H19v1h1.5V11H19v2h-1.5V7h3v1.5zM9 9.5h1v-1H9v1zM4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm10 5.5h1v-3h-1v3z"/></svg>Export to PDF</button>
 		</div>
 	</div>
+	${comparisonHtml(comparison)}
 	${scanSummary}
 	${cveBanner}
 	<div class="summary-bar">
@@ -576,6 +583,7 @@ function buildHtml(
 	${depResults && depResults.length > 0 ? `<div class="tab-content" id="tab-deps" style="display:none">${buildDepContent(depResults)}</div>` : ""}
 	<script nonce="${nonce}">
 		var vscode = acquireVsCodeApi();
+		document.getElementById("baseline-btn")?.addEventListener("click", function() { vscode.postMessage({ command: "saveScanBaseline" }); });
 		var _f = ${findingsMeta};
 		var _filters = new Set();
 		var _searchTerm = '';
@@ -803,6 +811,7 @@ export class SecurityReportPanel {
 	private static current: SecurityReportPanel | undefined;
 	private readonly panel: vscode.WebviewPanel;
 	private findings: SecurityFinding[] = [];
+	private comparison?: ScanComparison;
 	private scannedCount: number | undefined;
 	private skippedCount: number | undefined;
 	private depResults: DependencyResult[] | undefined;
@@ -833,7 +842,9 @@ export class SecurityReportPanel {
 				line: number;
 				globalIdx?: number;
 			}) => {
-				if (msg.command === "openFile") {
+				if (msg.command === "saveScanBaseline") {
+					void vscode.commands.executeCommand("owaspHelper.saveScanBaseline");
+				} else if (msg.command === "openFile") {
 					try {
 						const uri = vscode.Uri.file(msg.file);
 						const doc =
@@ -862,57 +873,9 @@ export class SecurityReportPanel {
 					if (!finding || finding.justification) {
 						return;
 					}
-					const justification = await vscode.window.showInputBox({
-						title: `Justify: ${finding.rule.id}`,
-						prompt: `Reason for suppressing this finding at line ${finding.line + 1} in ${finding.filePath.split(/[\/\\]/).pop()}`,
-						placeHolder:
-							"e.g. Input is validated upstream; no user data reaches this call",
-						validateInput: (v) =>
-							v.trim() ? null : "Justification cannot be empty",
-					});
-					if (justification === undefined) {
-						return; // cancelled
-					}
-					// Insert ignore comment into the source file
-					try {
-						const uri = vscode.Uri.file(finding.filePath);
-						const doc =
-							await vscode.workspace.openTextDocument(uri);
-						const targetLine = Math.min(
-							finding.line,
-							doc.lineCount - 1,
-						);
-						const indent =
-							doc.lineAt(targetLine).text.match(/^\s*/)?.[0] ??
-							"";
-						const commentPrefix = finding.filePath.endsWith(".py")
-							? "#"
-							: "//";
-						const commentLine = `${indent}${commentPrefix} owasp-ignore: ${finding.rule.id} -- ${justification.trim()}\n`;
-						const edit = new vscode.WorkspaceEdit();
-						edit.insert(
-							uri,
-							new vscode.Position(targetLine, 0),
-							commentLine,
-						);
-						await vscode.workspace.applyEdit(edit);
-						// Save immediately so future workspace scans read the comment from disk.
-						try {
-							const savedDoc =
-								await vscode.workspace.openTextDocument(uri);
-							await savedDoc.save();
-						} catch {
-							// Save failure is non-fatal — the in-memory version still works
-							// for the current session.
-						}
-					} catch {
-						vscode.window.showWarningMessage(
-							"OWASP Helper: Could not insert justification comment.",
-						);
-						return;
-					}
-					// Optimistic update — reflect mitigation in the panel immediately
-					finding.justification = justification.trim();
+					const justification = await suppressFinding(finding);
+					if (!justification) { return; }
+					finding.justification = justification;
 					this.render();
 				} else if (msg.command === "openCveDatabase") {
 					vscode.commands.executeCommand(
@@ -978,6 +941,7 @@ export class SecurityReportPanel {
 							workspaceRoot,
 							this.scannedCount ?? 0,
 							this.skippedCount ?? 0,
+							this.comparison,
 						);
 						this.panel.webview.postMessage({
 							command: "mdExported",
@@ -1019,6 +983,7 @@ export class SecurityReportPanel {
 		cancelled?: boolean,
 		depResults?: DependencyResult[],
 		cveStatus?: CveDbStatus,
+		comparison?: ScanComparison,
 	): void {
 		if (SecurityReportPanel.current) {
 			SecurityReportPanel.current.update(
@@ -1028,6 +993,7 @@ export class SecurityReportPanel {
 				depResults,
 				cancelled,
 				cveStatus,
+				comparison,
 			);
 			// Reveal in its current column without forcing a column change
 			SecurityReportPanel.current.panel.reveal(undefined, false);
@@ -1040,6 +1006,7 @@ export class SecurityReportPanel {
 				depResults,
 				cancelled,
 				cveStatus,
+				comparison,
 			);
 		}
 	}
@@ -1064,8 +1031,10 @@ export class SecurityReportPanel {
 		depResults?: DependencyResult[],
 		cancelled?: boolean,
 		cveStatus?: CveDbStatus,
+		comparison?: ScanComparison,
 	): void {
 		this.findings = findings;
+		this.comparison = comparison;
 		this.scannedCount = scannedCount;
 		this.skippedCount = skippedCount;
 		this.depResults = depResults;
@@ -1090,6 +1059,7 @@ export class SecurityReportPanel {
 			this.depResults,
 			this.cancelled,
 			this.cveStatus,
+			this.comparison,
 		);
 	}
 

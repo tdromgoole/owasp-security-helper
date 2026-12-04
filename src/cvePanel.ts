@@ -377,7 +377,7 @@ export class CvePanel {
 	}
 
 	private async runOperation(fn: () => Promise<void>): Promise<void> {
-		this.operationToken?.cancel();
+		if (this.operationToken) { return; }
 		this.operationToken = new vscode.CancellationTokenSource();
 		try {
 			await fn();
@@ -387,6 +387,7 @@ export class CvePanel {
 				message: err instanceof Error ? err.message : String(err),
 			});
 		} finally {
+			this.operationToken?.dispose();
 			this.operationToken = null;
 		}
 	}

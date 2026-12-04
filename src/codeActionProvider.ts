@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { suppressionSource } from "./suppressions";
 import { ALL_RULES } from "./rules";
 import { SecurityRule } from "./types";
 const RULE_MAP = new Map<string, SecurityRule>(ALL_RULES.map((r) => [r.id, r]));
@@ -82,17 +83,12 @@ export class SecurityCodeActionProvider implements vscode.CodeActionProvider {
 				`Suppress: Add owasp-ignore comment for ${ruleId}`,
 				vscode.CodeActionKind.QuickFix,
 			);
-			suppress.edit = new vscode.WorkspaceEdit();
-			const lineStart = new vscode.Position(diag.range.start.line, 0);
-			const suppressComment = buildSuppressComment(
-				document.languageId,
-				ruleId,
-			);
-			suppress.edit.insert(
-				document.uri,
-				lineStart,
-				suppressComment + "\n",
-			);
+			suppress.command = {
+				command: "owaspHelper.suppressFinding", title: "Suppress Finding",
+				arguments: [{ rule, filePath: document.uri.fsPath, line: diag.range.start.line,
+					reviewedSource: rule.documentMustMatch ? suppressionSource(document.getText(), 0, true) : document.lineAt(diag.range.start.line).text,
+					documentLevel: !!rule.documentMustMatch }],
+			};
 			suppress.diagnostics = [diag];
 			actions.push(suppress);
 
@@ -126,16 +122,5 @@ export class SecurityCodeActionProvider implements vscode.CodeActionProvider {
 		}
 
 		return actions;
-	}
-}
-
-function buildSuppressComment(languageId: string, ruleId: string): string {
-	switch (languageId) {
-		case "python":
-			return `# owasp-ignore: ${ruleId} -- suppressed`;
-		case "php":
-			return `// owasp-ignore: ${ruleId} -- suppressed`;
-		default:
-			return `// owasp-ignore: ${ruleId} -- suppressed`;
 	}
 }

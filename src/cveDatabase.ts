@@ -13,7 +13,10 @@ import * as fs from "fs";
 import * as https from "https";
 import * as path from "path";
 import * as zlib from "zlib";
-import * as vscode from "vscode";
+import { pipeline } from "stream/promises";
+import type * as vscode from "vscode";
+import { runBaselineWorker, replaceBaseline } from "./cveWorkerClient";
+import { logCve, logCveProgress, reportCveFailure } from "./cveDiagnostics";
 
 // sql.js is a pure-JS SQLite compiled from WASM — no native binaries required.
 import type SqlJsTypes from "sql.js";
@@ -62,7 +65,7 @@ export type CveProgressEvent =
 			updatedCves?: number;
 			message?: string;
 	  }
-	| { event: "error"; message: string };
+	| { event: "error"; message: string; details?: string };
 
 export interface CveDbStatus {
 	downloaded: boolean;
@@ -243,7 +246,7 @@ function downloadToFile(
 			let lastBytes = 0;
 			const startTime = Date.now();
 			res.on("data", (chunk: Buffer) => {
-				file.write(chunk);
+
 				downloaded += chunk.length;
 				const now = Date.now();
 				if (now - lastReport >= 500) {
@@ -256,15 +259,8 @@ function downloadToFile(
 				}
 				void startTime; // suppress unused warning
 			});
-			res.on("end", () => {
-				file.end();
-				resolve();
-			});
-			res.on("error", (err) => {
-				file.destroy();
-				reject(err);
-			});
-			file.on("error", reject);
+			// pipeline applies backpressure and waits until the file is fully flushed.
+			void pipeline(res, file).then(resolve, reject);
 		});
 		req.on("error", reject);
 	});
@@ -351,6 +347,55 @@ function extractZipEntry(buf: Buffer, entry: ZipEntry): Buffer {
 	throw new Error(
 		`Unsupported compression method ${entry.compressionMethod} for ${entry.name}`,
 	);
+}
+
+/** Read only the central directory and individual records, never the full baseline. */
+function readZipRange(filename: string, offset: number, length: number): Buffer {
+	const fd = fs.openSync(filename, "r");
+	try {
+		const result = Buffer.alloc(length);
+		let read = 0;
+		while (read < length) {
+			const count = fs.readSync(fd, result, read, length - read, offset + read);
+			if (!count) { throw new Error("Truncated ZIP archive"); }
+			read += count;
+		}
+		return result;
+	} finally { fs.closeSync(fd); }
+}
+
+function readZipDirectory(filename: string): ZipEntry[] {
+	const size = fs.statSync(filename).size;
+	const tail = readZipRange(filename, Math.max(0, size - 65557), Math.min(size, 65557));
+	for (let i = tail.length - 22; i >= 0; i--) {
+		if (tail.readUInt32LE(i) !== 0x06054b50 || i + 22 + tail.readUInt16LE(i + 20) !== tail.length) { continue; }
+		const length = tail.readUInt32LE(i + 12);
+		const offset = tail.readUInt32LE(i + 16);
+		if (length === 0xffffffff || offset === 0xffffffff) { throw new Error("ZIP64 archives are not supported"); }
+		if (offset + length > size - tail.length + i) { throw new Error("Invalid ZIP directory"); }
+		const directory = readZipRange(filename, offset, length);
+		const end = Buffer.alloc(22);
+		end.writeUInt32LE(0x06054b50, 0);
+		end.writeUInt32LE(length, 12);
+		return parseZipCentralDirectory(Buffer.concat([directory, end]));
+	}
+	throw new Error("Not a valid ZIP file (no EOCD record found)");
+}
+
+function zipDataOffset(filename: string, entry: ZipEntry): number {
+	const header = readZipRange(filename, entry.offset, 30);
+	if (header.readUInt32LE(0) !== 0x04034b50) { throw new Error("Invalid ZIP local header"); }
+	return entry.offset + 30 + header.readUInt16LE(26) + header.readUInt16LE(28);
+}
+
+function extractZipFileEntry(filename: string, entry: ZipEntry): Buffer {
+	if (entry.uncompressedSize > 32 * 1024 * 1024 || entry.compressedSize > 32 * 1024 * 1024) {
+		throw new Error("CVE record exceeds size limit");
+	}
+	const compressed = readZipRange(filename, zipDataOffset(filename, entry), entry.compressedSize);
+	if (entry.compressionMethod === 0) { return compressed; }
+	if (entry.compressionMethod === 8) { return zlib.inflateRawSync(compressed, { maxOutputLength: 32 * 1024 * 1024 }); }
+	throw new Error("Unsupported ZIP compression method");
 }
 
 // ── SQL helpers ───────────────────────────────────────────────────────────────
@@ -507,7 +552,54 @@ function writeSidecar(
  * Download or re-download the full CVE baseline from GitHub.
  * Calls `onProgress` with structured events during the operation.
  */
+let cveOperationRunning = false;
+
 export async function downloadBaseline(
+	context: vscode.ExtensionContext,
+	onProgress: (evt: CveProgressEvent) => void,
+	token?: vscode.CancellationToken,
+): Promise<void> {
+	if (cveOperationRunning) {
+		onProgress({ event: "error", message: "A CVE database operation is already running." });
+		return;
+	}
+	if (token?.isCancellationRequested) { return; }
+	cveOperationRunning = true;
+	let staging: string | undefined;
+	let stage = "preparing storage";
+	logCve("Starting baseline refresh");
+	try {
+		const dbPath = getDbPath(context);
+		staging = fs.mkdtempSync(path.join(context.globalStorageUri.fsPath, "baseline-"));
+		const complete = await runBaselineWorker(staging, (event) => {
+			if (event.event === "status") { stage = event.message; }
+			else if (event.event === "download_start") { stage = "downloading baseline"; }
+			else if (event.event === "index_start") { stage = event.message; }
+			logCveProgress(event);
+			onProgress(event);
+		}, token);
+		if (complete && !token?.isCancellationRequested) {
+			stage = "replacing database";
+			logCve("Installing validated baseline");
+			replaceBaseline(staging, dbPath);
+			logCveProgress(complete);
+			onProgress(complete);
+		} else { logCve("Baseline refresh cancelled; existing database preserved"); }
+	} catch (err) {
+		reportCveFailure(stage, err);
+		onProgress({ event: "error", message: `Baseline failed during ${stage}: ${String(err)}` });
+	} finally {
+		cveOperationRunning = false;
+		if (staging) { try { fs.rmSync(staging, { recursive: true, force: true }); } catch (err) { logCve(`Temporary file cleanup failed: ${String(err)}`); } }
+	}
+}
+
+/** Worker entry: all downloads and SQLite work use an isolated staging directory. */
+export async function buildBaseline(storagePath: string, onProgress: (evt: CveProgressEvent) => void): Promise<void> {
+	await downloadBaselineInternal({ globalStorageUri: { fsPath: storagePath } } as vscode.ExtensionContext, onProgress);
+}
+
+async function downloadBaselineInternal(
 	context: vscode.ExtensionContext,
 	onProgress: (evt: CveProgressEvent) => void,
 	token?: vscode.CancellationToken,
@@ -528,7 +620,7 @@ export async function downloadBaseline(
 	} catch (err) {
 		onProgress({
 			event: "error",
-			message: `GitHub API error: ${String(err)}`,
+			message: `GitHub API error: ${String(err)}`, details: err instanceof Error ? err.stack : String(err),
 		});
 		return;
 	}
@@ -593,10 +685,11 @@ export async function downloadBaseline(
 	} catch (err) {
 		onProgress({
 			event: "error",
-			message: `Download failed: ${String(err)}`,
+			message: `Download failed: ${String(err)}`, details: err instanceof Error ? err.stack : String(err),
 		});
 		try {
-			fs.unlinkSync(tmpZip);
+			fs.rmSync(tmpZip + ".inner", { force: true });
+			fs.rmSync(tmpZip, { force: true });
 		} catch {
 			/* ignore */
 		}
@@ -605,7 +698,8 @@ export async function downloadBaseline(
 
 	if (token?.isCancellationRequested) {
 		try {
-			fs.unlinkSync(tmpZip);
+			fs.rmSync(tmpZip + ".inner", { force: true });
+			fs.rmSync(tmpZip, { force: true });
 		} catch {
 			/* ignore */
 		}
@@ -617,56 +711,28 @@ export async function downloadBaseline(
 	// 4. Parse the zip and index into SQLite
 	onProgress({ event: "index_start", message: "Reading ZIP archive…" });
 
-	let zipBuf: Buffer;
-	try {
-		zipBuf = fs.readFileSync(tmpZip);
-	} catch (err) {
-		onProgress({
-			event: "error",
-			message: `Failed to read downloaded file: ${String(err)}`,
-		});
-		return;
-	}
-
-	// Handle double-zip (outer zip contains an inner zip)
+	let archivePath = tmpZip;
 	let entries: ZipEntry[];
+	const innerPath = tmpZip + ".inner";
 	try {
-		entries = parseZipCentralDirectory(zipBuf);
+		entries = readZipDirectory(archivePath);
+		const inner = entries.find((entry) => entry.name.endsWith(".zip"));
+		if (inner) {
+			onProgress({ event: "index_start", message: "Extracting inner archive…" });
+			const start = zipDataOffset(tmpZip, inner);
+			const input = fs.createReadStream(tmpZip, { start, end: start + inner.compressedSize - 1 });
+			if (inner.compressionMethod === 8) {
+				await pipeline(input, zlib.createInflateRaw(), fs.createWriteStream(innerPath));
+			} else if (inner.compressionMethod === 0) {
+				await pipeline(input, fs.createWriteStream(innerPath));
+			} else { input.destroy(); throw new Error("Unsupported ZIP compression method"); }
+			archivePath = innerPath;
+			entries = readZipDirectory(archivePath);
+		}
 	} catch (err) {
-		onProgress({
-			event: "error",
-			message: `ZIP parse error: ${String(err)}`,
-		});
-		try {
-			fs.unlinkSync(tmpZip);
-		} catch {
-			/* ignore */
-		}
+		for (const file of [tmpZip, innerPath]) { fs.rmSync(file, { force: true }); }
+		onProgress({ event: "error", message: `ZIP extraction failed: ${String(err)}`, details: err instanceof Error ? err.stack : String(err) });
 		return;
-	}
-
-	const innerZipEntry = entries.find((e) => e.name.endsWith(".zip"));
-	if (innerZipEntry) {
-		onProgress({
-			event: "index_start",
-			message: "Extracting inner archive…",
-		});
-		try {
-			const innerBuf = extractZipEntry(zipBuf, innerZipEntry);
-			zipBuf = innerBuf;
-			entries = parseZipCentralDirectory(zipBuf);
-		} catch (err) {
-			onProgress({
-				event: "error",
-				message: `Inner ZIP extraction failed: ${String(err)}`,
-			});
-			try {
-				fs.unlinkSync(tmpZip);
-			} catch {
-				/* ignore */
-			}
-			return;
-		}
 	}
 
 	const jsonEntries = entries.filter((e) => e.name.endsWith(".json"));
@@ -684,7 +750,7 @@ export async function downloadBaseline(
 	} catch (err) {
 		onProgress({
 			event: "error",
-			message: `Failed to load SQL engine: ${String(err)}`,
+			message: `Failed to load SQL engine: ${String(err)}`, details: err instanceof Error ? err.stack : String(err),
 		});
 		return;
 	}
@@ -710,14 +776,15 @@ export async function downloadBaseline(
 		if (token?.isCancellationRequested) {
 			db.close();
 			try {
-				fs.unlinkSync(tmpZip);
+				fs.rmSync(tmpZip + ".inner", { force: true });
+			fs.rmSync(tmpZip, { force: true });
 			} catch {
 				/* ignore */
 			}
 			return;
 		}
 		try {
-			const raw = extractZipEntry(zipBuf, entry);
+			const raw = extractZipFileEntry(archivePath, entry);
 			const data = JSON.parse(raw.toString("utf8")) as Record<
 				string,
 				unknown
@@ -740,6 +807,7 @@ export async function downloadBaseline(
 		}
 
 		processed++;
+		if (processed % 100 === 0) { await new Promise<void>((resolve) => setImmediate(resolve)); }
 		if (processed % 5000 === 0) {
 			db.run("COMMIT; BEGIN TRANSACTION;");
 		}
@@ -775,13 +843,18 @@ export async function downloadBaseline(
 	const cveCountResult = db.exec("SELECT COUNT(*) FROM cve_records");
 	const cveCount = (cveCountResult[0]?.values?.[0]?.[0] as number) ?? 0;
 
+	onProgress({ event: "status", message: "Validating and saving database" });
+	if (cveCount === 0) { db.close(); throw new Error("Baseline contains no CVE records"); }
+	const integrity = db.exec("PRAGMA integrity_check");
+	if (integrity[0]?.values[0]?.[0] !== "ok") { db.close(); throw new Error("CVE database integrity check failed"); }
 	const dbData = db.export();
 	db.close();
-	fs.writeFileSync(dbPath, Buffer.from(dbData));
+	fs.writeFileSync(dbPath, dbData);
 	writeSidecar(dbPath, { cveCount, baselineDate, lastUpdated, releaseTag });
 
 	try {
-		fs.unlinkSync(tmpZip);
+		fs.rmSync(tmpZip + ".inner", { force: true });
+		fs.rmSync(tmpZip, { force: true });
 	} catch {
 		/* ignore */
 	}
@@ -793,6 +866,20 @@ export async function downloadBaseline(
  * Apply delta updates from GitHub releases newer than our stored baseline tag.
  */
 export async function updateDeltas(
+	context: vscode.ExtensionContext,
+	onProgress: (evt: CveProgressEvent) => void,
+	token?: vscode.CancellationToken,
+): Promise<void> {
+	if (cveOperationRunning) {
+		onProgress({ event: "error", message: "A CVE database operation is already running." });
+		return;
+	}
+	cveOperationRunning = true;
+	try { await updateDeltasInternal(context, onProgress, token); }
+	finally { cveOperationRunning = false; }
+}
+
+async function updateDeltasInternal(
 	context: vscode.ExtensionContext,
 	onProgress: (evt: CveProgressEvent) => void,
 	token?: vscode.CancellationToken,
@@ -838,7 +925,7 @@ export async function updateDeltas(
 	} catch (err) {
 		onProgress({
 			event: "error",
-			message: `GitHub API error: ${String(err)}`,
+			message: `GitHub API error: ${String(err)}`, details: err instanceof Error ? err.stack : String(err),
 		});
 		return;
 	}
@@ -900,7 +987,7 @@ export async function updateDeltas(
 	} catch (err) {
 		onProgress({
 			event: "error",
-			message: `Failed to load SQL engine: ${String(err)}`,
+			message: `Failed to load SQL engine: ${String(err)}`, details: err instanceof Error ? err.stack : String(err),
 		});
 		return;
 	}

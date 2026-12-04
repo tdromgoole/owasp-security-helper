@@ -1,5 +1,9 @@
+import { compareScan, saveBaseline, ScanComparison } from "./scanBaseline";
+import { ALL_RULES } from "./rules";
 import * as path from "path";
 import * as vscode from "vscode";
+import { suppressFinding } from "./suppressFinding";
+import { initializeCveDiagnostics } from "./cveDiagnostics";
 import { scanDocument, publishDiagnostics } from "./diagnosticProvider";
 import { SecurityReportPanel } from "./reportPanel";
 import { SecurityCodeActionProvider } from "./codeActionProvider";
@@ -25,6 +29,8 @@ const SUPPORTED_SELECTOR: vscode.DocumentSelector = [
 ];
 
 export function activate(context: vscode.ExtensionContext): void {
+	initializeCveDiagnostics(context, vscode.window);
+	context.subscriptions.push(vscode.commands.registerCommand("owaspHelper.suppressFinding", suppressFinding));
 	const diagnosticCollection =
 		vscode.languages.createDiagnosticCollection("owaspHelper");
 	context.subscriptions.push(diagnosticCollection);
@@ -43,6 +49,9 @@ export function activate(context: vscode.ExtensionContext): void {
 				scannedCount: number;
 				skippedCount: number;
 				cancelled: boolean;
+			comparison?: ScanComparison;
+			scope: string;
+			root: string;
 		  }
 		| undefined;
 
@@ -152,6 +161,20 @@ export function activate(context: vscode.ExtensionContext): void {
 		}),
 	);
 
+	context.subscriptions.push(vscode.commands.registerCommand("owaspHelper.saveScanBaseline", () => {
+		const snapshot = lastScanSnapshot;
+		if (!snapshot || snapshot.cancelled || snapshot.skippedCount > 0 || !snapshot.root || vscode.workspace.workspaceFolders?.length !== 1) {
+			void vscode.window.showWarningMessage("OWASP Helper: Run a completed workspace scan with no skipped files in a single-folder workspace before saving a baseline.");
+			return;
+		}
+		try {
+			saveBaseline(snapshot.root, snapshot.findings, snapshot.scope);
+			snapshot.comparison = compareScan(snapshot.root, snapshot.findings, snapshot.scope, snapshot.findings.map(f => f.filePath), false);
+			void vscode.commands.executeCommand("owaspHelper.showReport");
+			void vscode.window.showInformationMessage("OWASP Helper: Scan baseline saved. Future scans will show new, existing, and resolved findings.");
+		} catch (error) { void vscode.window.showErrorMessage(`OWASP Helper: Could not save baseline: ${String(error)}`); }
+	}));
+
 	// ── Command: Show Report ─────────────────────────────────────────────────
 	context.subscriptions.push(
 		vscode.commands.registerCommand("owaspHelper.showReport", () => {
@@ -164,6 +187,7 @@ export function activate(context: vscode.ExtensionContext): void {
 					undefined,
 					undefined,
 					getCveStatus(context),
+					lastScanSnapshot.comparison,
 				);
 			} else {
 				// No workspace scan has been run yet — show per-file findings
@@ -245,6 +269,7 @@ export function activate(context: vscode.ExtensionContext): void {
 		}
 		isScanning = true;
 
+		const scannedFiles: string[] = [];
 		const include = "**/*.{js,jsx,ts,tsx,py,php,conf,config,webconfig}";
 		const htaccessGlob = "**/.htaccess";
 		const scanConfig = vscode.workspace.getConfiguration("owaspHelper");
@@ -343,6 +368,7 @@ export function activate(context: vscode.ExtensionContext): void {
 									scanFindings.push(f);
 								}
 							}
+							scannedFiles.push(doc.uri.fsPath);
 							scannedCount++;
 						} catch {
 							skippedCount++;
@@ -356,6 +382,12 @@ export function activate(context: vscode.ExtensionContext): void {
 				},
 			);
 
+			const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? "";
+			const scope = JSON.stringify({ skipLargeFiles, excludePatterns,
+				severity: scanConfig.get("severity", "all"), ignoredRules: scanConfig.get("ignoredRules", []),
+				rules: ALL_RULES.map(rule => [rule.id, rule.severity, rule.languages, rule.patterns.map(String), String(rule.documentMustMatch), String(rule.fileNamePattern)]) });
+			const comparison = root && vscode.workspace.workspaceFolders?.length === 1
+				? compareScan(root, scanFindings, scope, scannedFiles, scanWasCancelled) : undefined;
 			// GAP-10: persist snapshot so showReport always reflects the last scan
 			// GAP-11c: store cancellation flag
 			lastScanSnapshot = {
@@ -363,6 +395,7 @@ export function activate(context: vscode.ExtensionContext): void {
 				scannedCount,
 				skippedCount,
 				cancelled: scanWasCancelled,
+				comparison, scope, root,
 			};
 
 			SecurityReportPanel.show(
@@ -373,6 +406,7 @@ export function activate(context: vscode.ExtensionContext): void {
 				scanWasCancelled,
 				undefined,
 				getCveStatus(context),
+				comparison,
 			);
 
 			const activeCount = scanFindings.filter(
@@ -393,6 +427,7 @@ export function activate(context: vscode.ExtensionContext): void {
 						workspaceRoot,
 						scannedCount,
 						skippedCount,
+						comparison,
 					);
 					SecurityReportPanel.setReportPath(reportPath);
 					const open = "Open in Browser";
@@ -621,10 +656,6 @@ export function activate(context: vscode.ExtensionContext): void {
 									progress.report({
 										message: `Done — ${evt.totalCves?.toLocaleString()} CVEs indexed.`,
 									});
-								} else if (evt.event === "error") {
-									vscode.window.showErrorMessage(
-										`CVE DB: ${evt.message}`,
-									);
 								}
 							},
 							token,
@@ -693,7 +724,7 @@ export function activate(context: vscode.ExtensionContext): void {
 					return;
 				}
 				try {
-					const { findings, scannedCount, skippedCount } =
+					const { findings, scannedCount, skippedCount, comparison } =
 						loadSavedReport(uri.fsPath);
 					SecurityReportPanel.show(
 						context.extensionUri,
@@ -703,6 +734,7 @@ export function activate(context: vscode.ExtensionContext): void {
 						undefined,
 						undefined,
 						getCveStatus(context),
+						comparison,
 					);
 					SecurityReportPanel.setReportPath(uri.fsPath);
 				} catch (err) {

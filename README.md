@@ -8,7 +8,7 @@
 
 Find common security risks while you work in VS Code. OWASP Security Helper highlights code worth reviewing, explains the concern, and helps you take the next step with fix guidance and GitHub Copilot.
 
-**133 security rules**, project-wide reports, and dependency checks help you make security review part of your everyday workflow.
+**133 security rules**, project-wide reports, dependency checks, and scan comparisons help you focus your security review.
 
 ![Security report example](https://raw.githubusercontent.com/tdromgoole/owasp-security-helper/refs/heads/main/images/reportExample.png)
 
@@ -17,51 +17,60 @@ Find common security risks while you work in VS Code. OWASP Security Helper high
 1. Install **OWASP Security Helper** from the VS Code Marketplace.
 2. Open a supported code file to see findings in your editor.
 3. Hover over a finding or open its lightbulb menu for an explanation and next steps.
-4. Open the Command Palette and run **OWASP Helper: Fast Scan (No large files)** for a project-wide review.
+4. Run **OWASP Helper: Fast Scan (No large files)** from the Command Palette for a project-wide review.
 
-For a broader review that includes large files and dependency checks, choose **OWASP Helper: Full Scan (Including large files)**.
+Choose **OWASP Helper: Full Scan (Including large files)** for a broader review that also checks dependencies.
 
-## Review security as you code
+## Understand findings and take action
 
-- **Find risks early.** See potential issues highlighted as you edit and save.
-- **Understand the concern.** Each finding explains the risk and offers guidance or a reference.
-- **Get help with a fix.** Choose **Ask Copilot to fix** from a finding's lightbulb menu to open chat with the relevant details. GitHub Copilot access is required for this feature.
-- **Keep accepted risks documented.** Add a justification through the lightbulb menu when you have reviewed a finding and decided to accept it.
+See potential risks as you edit and save, including injection, exposed secrets, unsafe input handling, and missing web security protections. Checks draw on OWASP Top 10 and CISA Secure-by-Design guidance.
 
-The checks cover common risks such as injection, exposed secrets, unsafe input handling, and missing web security protections. They draw on OWASP Top 10 and CISA Secure-by-Design guidance.
+Each finding explains the concern and points to the affected code. Reports include the source evidence, fix guidance, and example alternatives for selected findings. Choose **Ask Copilot to fix** from the lightbulb menu to open chat with the relevant details. GitHub Copilot access is required for this feature.
 
-## See the bigger picture
+When you have reviewed a finding and accepted the risk, choose **Suppress** or **Add Justification** to record your reason. New suppressions reactivate when the reviewed code changes, helping accepted risks stay relevant.
 
-Open **OWASP Helper: Show Security Report** to review findings together, filter by severity, and jump to the affected code. Export reports to Markdown or PDF to share with your team. PDF export requires Chrome or Microsoft Edge.
+## Focus on what changed
 
-Run **OWASP Helper: Check Dependencies** to look for known vulnerabilities, available updates, and signs that a package is no longer maintained. Checks support npm, Composer, and Python dependency files, including nested npm packages recorded in a lockfile.
+Review a workspace scan, then run **OWASP Helper: Save Scan Baseline** to accept it as your comparison point. Future reports separate **new**, **existing**, and **resolved** static findings so you can focus on changes.
 
-You can also download a local CVE catalogue through **OWASP Helper: Open CVE Database** for offline research. The report shows its freshness and separates possible local matches from verified dependency findings.
+Moving a line does not make an unchanged finding new. Incomplete scans and suppressed findings are kept separate from resolved findings. Your baseline stays in place until you explicitly replace it.
 
-## Understand your results
+Comparison requires a single-folder workspace, matching scan settings, and a completed baseline scan with no skipped files. Dependency findings are reviewed separately.
 
-Findings are prompts for review. Consider how the code is used and review suggested changes before applying them.
+## Know what was checked
 
-- **Incomplete checks are visible.** If a vulnerability service is unavailable or a package's exact version cannot be determined, the report tells you which checks need follow-up.
-- **Local CVE matches need review.** A matching package name alone does not establish that your installed version is affected. These appear in a separate, unverified section.
-- **PHP findings stay visible until reviewed.** Nearby validation code does not automatically dismiss a finding. You can record a justification after checking it yourself.
+Run **OWASP Helper: Check Dependencies** to review known vulnerabilities, available updates, and signs that a package is no longer maintained.
 
-Use the results alongside code review and other security checks. A report with no findings does not guarantee that a project is secure.
+The dependency reports show:
 
-## Supported files
+- The exact locked or pinned version checked and where it came from.
+- Advisory sources and when checks ran.
+- Completed checks, failed lookups, and packages whose versions could not be resolved.
+- Dependency paths where supported npm lockfiles provide them.
+- The age of your local CVE database, with local name matches clearly marked as unverified.
 
-JavaScript, TypeScript, JSX, TSX, PHP, and Python, plus supported Apache, IIS, and nginx configuration files.
+Online vulnerability checks use OSV and work independently of the optional local CVE database. Open **OWASP Helper: Open CVE Database** to download and search the local catalogue. Downloads run in the background, support cancellation, and preserve the existing database if a refresh fails. If a baseline download fails, choose **Show Logs** for details.
 
-Dependency checks support npm, Composer, pip requirements, Poetry, and Pipenv. Exact locked or pinned versions provide the clearest results. Online vulnerability and update lookups require internet access.
+## Review and share reports
+
+Open **OWASP Helper: Show Security Report** to review findings together, filter by severity, and jump to the affected code. Save and reopen reports, or export them to Markdown or PDF to share with your team. PDF export requires Chrome or Microsoft Edge.
+
+Findings are prompts for review. Consider how the code is used before applying a suggested change. A completed check with no known vulnerabilities is different from a failed or skipped check, and a resolved finding means the pattern is no longer detected. Use the results alongside code review and other security checks.
+
+## Supported projects
+
+Code checks support JavaScript, TypeScript, JSX, TSX, PHP, and Python, plus supported Apache, IIS, and nginx configuration files.
+
+Dependency checks support npm, Composer, pip requirements, Poetry, and Pipenv. Locked or pinned versions provide the clearest results; runtime installations are not inspected. Online vulnerability and update lookups require internet access.
 
 ## Make it fit your project
 
-Search for **OWASP Security Helper** in VS Code Settings to choose which severities to show, exclude folders, manage ignored rules, and adjust automatic checks.
+Search for **OWASP Security Helper** in VS Code Settings to choose severities, exclude folders, manage ignored rules, and adjust automatic checks.
 
-For scan, report, dependency, and database actions, open the Command Palette and search for **OWASP Helper**.
+For scan, report, comparison, dependency, and database actions, open the Command Palette and search for **OWASP Helper**.
 
 ## Release notes and support
 
-See the [changelog](CHANGELOG.md) for what changed in each release. Report problems or suggest improvements on [GitHub](https://github.com/tdromgoole/owasp-security-helper/issues).
+See the [changelog](CHANGELOG.md) for release details. Report problems or suggest improvements on [GitHub](https://github.com/tdromgoole/owasp-security-helper/issues).
 
 Released under the [MIT License](LICENSE).

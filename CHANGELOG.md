@@ -5,6 +5,39 @@ This project uses [calendar versioning](https://calver.org/) for its rule set (`
 
 ---
 
+## [1.3.0] — 2026-12-03
+
+### Added
+
+- **Scan comparison:** save a reviewed workspace scan as a baseline and see new, existing, and resolved static findings in future reports. Comparisons persist across sessions and appear in saved reports and Markdown exports.
+- **Dependency scan coverage:** both report panels show exact checked versions, version sources, advisory sources, lookup times, and separate totals for completed, failed, and unresolved checks.
+- **npm dependency paths:** show a discovered route from the project to a package when supported lockfiles provide the relationship, including nested and hoisted versions. Missing paths are explicitly marked unavailable.
+- **CVE download diagnostics:** an OWASP Helper output channel records progress stages and error details, with a **Show Logs** action on baseline failures.
+- **Installed-extension tests:** package and install the extension into an isolated VS Code profile to verify activation, resources, diagnostics, quick fixes, suppressions, baseline comparisons, scans, and panel commands.
+- Regression coverage for archive processing, real-worker baseline imports, cancellation, interrupted downloads, disk failures, rollback, dependency reporting, and scan comparisons.
+
+### Changed
+
+- CVE baseline downloads and indexing run in a worker thread, keeping the extension host responsive. Cancellation terminates the worker immediately.
+- Baseline archives are processed from disk instead of loading entire nested archives into memory. Downloads respect disk write backpressure.
+- Replacement CVE databases are built and validated separately before installation, with rollback if replacement fails.
+- Finding cards explain the evidence and show the reviewed source, with illustrative alternatives for selected eval and DOM text findings.
+- New suppressions require a reason and reactivate when the reviewed source changes. Existing suppression comments retain their behavior.
+- Scan comparisons preserve finding identity when lines move and avoid treating cancelled scans, unscanned files, or suppressed findings as resolved. Changed scan settings or rules produce an explicit comparison-unavailable message.
+- Dependency reports distinguish live OSV checks from unverified local CVE name matches, and show local database age and staleness at scan time.
+- Reorganized the README around getting started, reviewing results, tracking changes, and understanding dependency coverage.
+
+### Fixed
+
+- Prevented overlapping CVE database operations and premature reads of downloaded archives.
+- Corrected suppression comment syntax for XML, nginx, and Apache files; XML declarations remain first. Multiple reviewed rules can be suppressed above the same source line.
+- Rejected stale suppression requests when source code changes during review.
+- Corrected a report banner that incorrectly described online dependency scanning as unavailable when the local CVE database was missing.
+- Included optional npm dependencies in manifest discovery.
+- Removed unsupported end-of-life risk statistics and clarified what an empty advisory result means.
+
+---
+
 ## [1.2.0] — 2026-11-17
 
 ### Added
