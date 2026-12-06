@@ -7,6 +7,7 @@ const addedCases = require('./helpers/additional-language-cases.cjs');
 
 // These examples are scanner input strings, never executed.
 const cases = [
+  { language: 'blade', group: 'php', file: '/project/app.phtml', rule: 'PHP-ECHO-XSS', risky: 'echo $_GET["name"];', safe: 'echo htmlspecialchars($_GET["name"]);' },
   ...[...new Set(addedCases.flatMap(row => row[1]))].map(language => {
     const [rule, , risky, safe] = addedCases.find(row => row[1].includes(language));
     const group = LANGUAGE_GROUPS.find(value => value.ids.includes(language));
@@ -129,7 +130,7 @@ test('language-specific rules never leak through a previously cached language', 
   const scanner = createScanner();
   for (const fixture of cases) {
     const findings = scanner.scan(fixture.risky, fixture.language, fixture.file);
-    assert.ok(findings.every(f => !f.rule.languages.length || f.rule.languages.includes(fixture.language)));
+    assert.ok(findings.every(f => !f.rule.languages.length || f.rule.languages.includes(fixture.language === "blade" ? "php" : fixture.language)));
   }
   assert.ok(!scanner.scan("echo $_GET['name'];", 'javascript').some(f => f.rule.id === 'PHP-ECHO-XSS'));
   assert.ok(!scanner.scan('pickle.loads(user_input)', 'sql').some(f => f.rule.id === 'A08-DESERIALIZE-PICKLE'));

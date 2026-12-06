@@ -13,3 +13,6 @@
 !CHANGELOG.md
 !docs/SCANNING.md
 !images/icon.png
+
+!out/phpAnalysis.js
+!out/php-parser-LICENSE

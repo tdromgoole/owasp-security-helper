@@ -18,7 +18,7 @@ test('real worker results match the scan engine across all supported language ID
         const text = examples.find(row => row[1].includes(language))?.[2] ?? ({
           javascript: 'eval(input);', javascriptreact: 'const view = <div dangerouslySetInnerHTML={{__html: input}} />;',
           typescript: 'eval(input);', typescriptreact: 'const view = <div dangerouslySetInnerHTML={{__html: input}} />;',
-          python: 'pickle.loads(input)', php: "echo $_GET['name'];", sql: 'GRANT SELECT ON accounts TO PUBLIC;',
+          blade: 'echo $_GET["name"];', python: 'pickle.loads(input)', php: "echo $_GET['name'];", sql: 'GRANT SELECT ON accounts TO PUBLIC;',
           apacheconf: 'Header set Strict-Transport-Security "max-age=0"', nginx: 'add_header Strict-Transport-Security "max-age=0";',
           xml: '<add name="Strict-Transport-Security" value="max-age=0" />',
         })[language];

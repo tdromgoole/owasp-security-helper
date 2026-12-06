@@ -11,7 +11,7 @@ export const LANGUAGE_GROUPS: LanguageGroup[] = [
 	{ key: "javascript", ids: ["javascript", "javascriptreact"], extensions: ["js", "jsx", "mjs", "cjs"] },
 	{ key: "typescript", ids: ["typescript", "typescriptreact"], extensions: ["ts", "tsx", "mts", "cts"] },
 	{ key: "python", ids: ["python"], extensions: ["py"] },
-	{ key: "php", ids: ["php"], extensions: ["php"] },
+	{ key: "php", ids: ["php", "blade"], extensions: ["php", "phtml", "inc"] },
 	{ key: "sql", ids: ["sql"], extensions: ["sql"] },
 	{ key: "html", ids: ["html"], extensions: ["html", "htm", "xhtml"] },
 	{ key: "css", ids: ["css", "scss", "sass", "less"], extensions: ["css", "scss", "sass", "less"], extensionIds: { scss: "scss", sass: "sass", less: "less" } },
@@ -77,4 +77,9 @@ export function dependencyScanGlob(config: LanguageConfiguration): string | unde
 	if (keys.has("python")) { patterns.push("**/requirements.txt", "**/poetry.lock", "**/Pipfile.lock"); }
 	if (keys.has("php")) { patterns.push("**/composer.json"); }
 	return patterns.length ? `{${patterns.join(",")}}` : undefined;
+}
+
+/** Normalize PHP templates and include files consistently in editor and worker scans. */
+export function scanLanguage(languageId: string, filePath = ""): string {
+	return languageId === "blade" || /\.(?:php|phtml|inc)$/i.test(filePath) ? "php" : languageId;
 }

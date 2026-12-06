@@ -1,6 +1,6 @@
 # Scanning and language setup
 
-This guide covers language setup, scan behavior, configuration, and practical limits for OWASP Security Helper 2.0. For an overview and first steps, see the [README](../README.md).
+This guide covers language setup, scan behavior, configuration, and practical limits for OWASP Security Helper 2.1. For an overview and first steps, see the [README](../README.md).
 
 ## Language coverage and coding setup
 
@@ -28,7 +28,7 @@ Run **OWASP Helper: Set Up a Language** to choose a language and open its setup 
 | C++ | `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.hxx`, `.C` | [C/C++ extension](https://code.visualstudio.com/docs/languages/cpp) and compatible compiler/debugger |
 | C | `.c`, `.h` | [C/C++ extension](https://code.visualstudio.com/docs/languages/cpp) and C compiler/debugger; `.h` defaults to C for workspace discovery |
 | Rust | `.rs` | [rust-analyzer](https://code.visualstudio.com/docs/languages/rust) and Rust/Cargo toolchain |
-| PHP | `.php` | [PHP editing](https://code.visualstudio.com/docs/languages/php), PHP runtime, and optional completion/debug extensions |
+| PHP | `.php`, `.phtml`, `.inc`, `.blade.php` | [PHP editing](https://code.visualstudio.com/docs/languages/php), PHP runtime, and optional completion/debug extensions |
 | Go | `.go` | [Go extension](https://code.visualstudio.com/docs/languages/go) and Go toolchain |
 | Kotlin | `.kt`, `.kts` | [Kotlin extension](https://marketplace.visualstudio.com/items?itemName=fwcd.kotlin), JDK, and Gradle/Maven project |
 | Lua | `.lua` | [Lua language server](https://marketplace.visualstudio.com/items?itemName=sumneko.lua) and Lua interpreter; separate debugger if needed |
@@ -142,3 +142,31 @@ Run `npm run test:scanners` for scanner checks covering every supported language
 Run `npm test` for the full automated suite, or `npm run test:integration` to test the packaged extension in an isolated local VS Code profile.
 
 Run `npm run test:dependencies` for request limits, pagination, cancellation, metadata sharing, and dependency report regressions.
+
+## PHP analysis and templates
+
+PHP files (`.php`, `.phtml`, `.inc`, and `.blade.php`) now use a bundled PHP parser for selected checks. The `blade` editor language ID is accepted alongside `php`; PHP file paths are also recognized when an editor labels an include file as plain text. No PHP runtime is required for scanning. Composer dependency scanning remains available.
+
+Parsed checks handle multiline output and query calls, and track request input through local variable assignments and concatenation. They recognize superglobals, Laravel request helpers, Symfony request getters, HTML escaping helpers, numeric casts and integer/float validation filters. Query execution checks cover PDO, MySQLi, PostgreSQL, Laravel raw queries, and Doctrine execution methods. Prepared statements with constant queries and bound values avoid the injection finding; HTML escaping does not make a query safe. Request values reaching process execution, file reads, or deserialization also receive review findings.
+
+Laravel checks identify raw Blade output (`{!! !!}`) and explicit CSRF middleware removal. Escaped `{{ }}` output and Blade comments are accepted; block `@php` sections are parsed. Symfony checks identify explicit `csrf_protection => false`. WordPress checks recognize escaping helpers, interpolated `$wpdb->prepare()` queries, and nonce verification calls without a token. Dedicated checks have independent `owaspHelper.frameworks.laravel`, `.symfony`, and `.wordpress` switches; shared PHP checks stay active.
+
+Other PHP rules still use bounded patterns, with comments and inline HTML removed and matches starting inside literal strings skipped after a successful parse. Literal credential and policy checks intentionally keep their existing content inspection. Syntax analysis is limited to 1 MiB; invalid or unsupported PHP falls back to existing line checks. Blade raw-output recognition is a template pattern with its expression checked separately, not a complete Blade compiler. Twig templates and single-expression `@php(...)` directives are not analyzed as PHP.
+
+Input tracking is local and conservative: conditional paths are merged, unknown calls are not trusted as sanitizers, and function scopes are separated. It does not resolve types, imports, cross-file flows, middleware policies, arbitrary validators, closure captures, or every control-flow path. Findings remain review prompts, not proven vulnerabilities. HTML escaping recognition does not establish safety in JavaScript, CSS, URL, or unquoted attribute contexts.
+
+Both Fast Scan and Full Scan now exclude `**/vendor/**` by default. Existing customized exclusion lists keep their values; add this pattern to those lists if desired.
+
+## PHP analysis and templates
+
+PHP files (`.php`, `.phtml`, `.inc`, and `.blade.php`) use a bundled PHP parser for selected checks. The `blade` editor language ID is accepted alongside `php`; PHP file paths are also recognized when an editor labels an include file as plain text. No PHP runtime is required for scanning. Composer dependency scanning remains available.
+
+Parsed checks handle multiline output and query calls, tracking request input through local variable assignments and concatenation. They recognize superglobals, Laravel request helpers, Symfony request getters, HTML escaping helpers, numeric casts and integer/float validation filters. Query execution checks cover PDO, MySQLi, PostgreSQL, Laravel raw queries, and Doctrine execution methods. Constant queries with bound values avoid the injection finding; HTML escaping does not make a query safe. Request values reaching process execution, file reads, or deserialization also receive review findings.
+
+Laravel checks identify raw Blade output (`{!! !!}`) and explicit CSRF middleware removal. Escaped `{{ }}` output and Blade comments are accepted; block `@php` sections are parsed. Symfony checks identify explicit `csrf_protection => false`. WordPress checks recognize escaping helpers, interpolated `$wpdb->prepare()` queries, and nonce verification calls without a token. Dedicated checks have independent `owaspHelper.frameworks.laravel`, `.symfony`, and `.wordpress` switches; shared PHP checks stay active.
+
+Other PHP rules still use bounded patterns, with comments and inline HTML removed and matches starting inside literal strings skipped after a successful parse. Literal credential and policy checks intentionally keep their existing content inspection. Syntax analysis is limited to 1 MiB; invalid or unsupported PHP falls back to existing line checks. Blade raw-output recognition checks its expression separately; it is not a complete Blade compiler. Twig templates and single-expression `@php(...)` directives are not analyzed as PHP.
+
+Input tracking is local and conservative: conditional paths are merged, unknown calls are not trusted as sanitizers, and function scopes are separated. It does not resolve types, imports, cross-file flows, middleware policies, arbitrary validators, closure captures, or every control-flow path. Findings remain review prompts, not proven vulnerabilities. HTML escaping recognition does not establish safety in JavaScript, CSS, URL, or unquoted attribute contexts.
+
+Both Fast Scan and Full Scan now exclude `**/vendor/**` by default. Existing customized exclusion lists keep their values; add this pattern to those lists if desired.

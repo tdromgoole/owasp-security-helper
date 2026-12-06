@@ -2,7 +2,7 @@
 	"name": "owasp-security-helper",
 	"displayName": "OWASP Security Helper",
 	"description": "Find common security risks in your code and dependencies, review clear reports, and get fix guidance with GitHub Copilot.",
-	"version": "2.0.0",
+	"version": "2.1.0",
 	"publisher": "ThomasDromgoole",
 	"repository": {
 		"type": "git",
@@ -34,6 +34,10 @@
 		"typescript",
 		"python",
 		"php",
+		"laravel",
+		"symfony",
+		"wordpress",
+		"blade",
 		"sql",
 		"react",
 		"redux",
@@ -88,7 +92,8 @@
 		"onLanguage:xml",
 		"onCommand:owaspHelper.setupLanguage",
 		"onLanguage:sass",
-		"onCommand:owaspHelper.showScanLogs"
+		"onCommand:owaspHelper.showScanLogs",
+		"onLanguage:blade"
 	],
 	"main": "./out/extension.js",
 	"contributes": {
@@ -228,12 +233,12 @@
 				{
 					"command": "owaspHelper.scanWorkspace",
 					"group": "navigation",
-					"when": "resourceLangId =~ /^(javascript|javascriptreact|typescript|typescriptreact|python|php|sql|apacheconf|nginx|xml|html|css|scss|sass|less|shellscript|fish|bat|java|csharp|powershell|cpp|c|rust|go|kotlin|lua|asm|nasm|asm-intel-x86-generic|swift|ruby|dart)$/"
+					"when": "resourceLangId =~ /^(javascript|javascriptreact|typescript|typescriptreact|python|php|blade|sql|apacheconf|nginx|xml|html|css|scss|sass|less|shellscript|fish|bat|java|csharp|powershell|cpp|c|rust|go|kotlin|lua|asm|nasm|asm-intel-x86-generic|swift|ruby|dart)$/"
 				},
 				{
 					"command": "owaspHelper.scanWorkspaceFull",
 					"group": "navigation",
-					"when": "resourceLangId =~ /^(javascript|javascriptreact|typescript|typescriptreact|python|php|sql|apacheconf|nginx|xml|html|css|scss|sass|less|shellscript|fish|bat|java|csharp|powershell|cpp|c|rust|go|kotlin|lua|asm|nasm|asm-intel-x86-generic|swift|ruby|dart)$/"
+					"when": "resourceLangId =~ /^(javascript|javascriptreact|typescript|typescriptreact|python|php|blade|sql|apacheconf|nginx|xml|html|css|scss|sass|less|shellscript|fish|bat|java|csharp|powershell|cpp|c|rust|go|kotlin|lua|asm|nasm|asm-intel-x86-generic|swift|ruby|dart)$/"
 				}
 			]
 		},
@@ -275,7 +280,8 @@
 						"**/dist/**",
 						"**/.venv/**",
 						"**/*.min.js",
-						"**/*.min.jsx"
+						"**/*.min.jsx",
+						"**/vendor/**"
 					],
 					"description": "Glob patterns to exclude during a Fast Scan (No large files)."
 				},
@@ -288,7 +294,8 @@
 						"**/node_modules/**",
 						"**/out/**",
 						"**/dist/**",
-						"**/.venv/**"
+						"**/.venv/**",
+						"**/vendor/**"
 					],
 					"description": "Glob patterns to exclude during a Full Scan (Including large files)."
 				},
@@ -512,19 +519,34 @@
 					"type": "boolean",
 					"default": true,
 					"description": "Enable dedicated ASP.NET Core security checks for enabled languages. Shared language checks remain active. New JS/TS framework checks require syntax analysis; other new framework rules use source-context and line patterns."
+				},
+				"owaspHelper.frameworks.laravel": {
+					"type": "boolean",
+					"default": true,
+					"description": "Enable dedicated Laravel security checks."
+				},
+				"owaspHelper.frameworks.symfony": {
+					"type": "boolean",
+					"default": true,
+					"description": "Enable dedicated Symfony security checks."
+				},
+				"owaspHelper.frameworks.wordpress": {
+					"type": "boolean",
+					"default": true,
+					"description": "Enable dedicated Wordpress security checks."
 				}
 			}
 		}
 	},
 	"scripts": {
 		"vscode:prepublish": "npm run clean && npm run compile && npm run bundle && npm run check:package",
-		"bundle": "esbuild src/extension.ts src/cveWorker.ts src/scanWorker.ts src/javascriptSyntax.ts --bundle --external:./javascriptSyntax --outdir=out --external:vscode --format=cjs --platform=node --minify && npm run copyWasm",
+		"bundle": "esbuild src/extension.ts src/cveWorker.ts src/scanWorker.ts src/javascriptSyntax.ts src/phpAnalysis.ts --bundle --external:./javascriptSyntax --external:./phpAnalysis --outdir=out --external:vscode --format=cjs --platform=node --minify && npm run copyWasm",
 		"clean": "node -e \"require('fs').readdirSync('out', {withFileTypes:true}).forEach(f => { const p = 'out/' + f.name; if (f.isDirectory()) require('fs').rmSync(p, {recursive:true}); else if (f.name !== '.gitkeep') require('fs').unlinkSync(p); })\" || true",
 		"copyWasm": "node scripts/copy-runtime-assets.cjs",
 		"compile": "tsc -p ./ && npm run copyWasm",
 		"watch": "tsc -watch -p ./",
 		"test": "npm run compile && node out/test/rules.test.js && node --test tests/*.cjs",
-		"test:scanners": "npm run compile && node --test tests/quick-fixes.cjs tests/sarif.cjs tests/frameworks.cjs tests/finding-evidence.cjs tests/background-scans.cjs tests/scan-worker.cjs tests/language-detection.cjs tests/javascript-syntax.cjs tests/additional-languages.cjs tests/scanners.cjs tests/languages-sql.cjs tests/findings.cjs",
+		"test:scanners": "npm run compile && node --test tests/quick-fixes.cjs tests/sarif.cjs tests/frameworks.cjs tests/finding-evidence.cjs tests/background-scans.cjs tests/scan-worker.cjs tests/language-detection.cjs tests/javascript-syntax.cjs tests/additional-languages.cjs tests/php-analysis.cjs tests/scanners.cjs tests/languages-sql.cjs tests/findings.cjs",
 		"lint": "eslint src --ext ts",
 		"test:integration": "node scripts/test-integration.cjs",
 		"check:package": "node scripts/check-package.cjs",
@@ -543,6 +565,7 @@
 		"typescript": "^5.3.0"
 	},
 	"dependencies": {
+		"php-parser": "^3.7.0",
 		"sql.js": "^1.14.1"
 	}
 }

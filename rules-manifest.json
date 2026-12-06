@@ -1,7 +1,7 @@
 {
-	"rulesVersion": "2026.12.8",
-	"lastUpdated": "2026-12-05",
-	"owaspCoverage": "OWASP Top 10 (2021) — A01 through A10",
+	"rulesVersion": "2026.12.9",
+	"lastUpdated": "2026-12-06",
+	"owaspCoverage": "OWASP Top 10 (2021) \u00e2\u20ac\u201d A01 through A10",
 	"changelogUrl": "https://github.com/tdromgoole/owasp-security-helper/releases",
-	"releaseNotes": "OWASP Security Helper 2.0 expands coverage to 185 rules with language and framework switches, automatic language selection, background scanning, confidence and evidence, safer editor actions, SARIF export, and more reliable dependency checks with pagination, cancellation, and per-scan metadata reuse."
+	"releaseNotes": "Adds parsed PHP checks with local input tracking, Laravel/Blade, Symfony and WordPress checks, PHP include/template discovery, and vendor scan exclusions."
 }

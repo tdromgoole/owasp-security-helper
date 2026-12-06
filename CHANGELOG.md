@@ -2,6 +2,36 @@
 
 All notable changes to OWASP Security Helper are documented here. Extension releases use semantic versions; the bundled rule set uses calendar versions (`YYYY.MM.PATCH`).
 
+## [2.1.0] — 2026-12-06
+
+Expanded PHP support brings the scanner to **192 rules**, with better handling of user input and dedicated checks for popular PHP frameworks.
+
+### Added
+
+- Parsed PHP analysis for selected output, SQL, command execution, file access, and deserialization checks, including multiline findings and local input tracking.
+- Recognition of common escaping helpers, numeric conversions, and integer/float validation filters when evaluating supported PHP checks.
+- Seven new review rules covering request input in process and file operations, raw Blade output, explicit Laravel/Symfony CSRF disabling, and WordPress query preparation and nonce verification.
+- Independent Laravel, Symfony, and WordPress framework controls, plus Blade editor support.
+- PHP discovery for `.phtml` and `.inc` files, alongside `.php` and Blade templates. PHP include files are recognized even when the editor labels them as plain text.
+- A dedicated PHP regression suite, expanded language/worker coverage, and packaged PHP parser licensing.
+
+### Changed
+
+- Successful PHP parsing improves handling of comments, strings, and mixed HTML. Invalid, unsupported, or oversized PHP retains bounded pattern checks as a fallback.
+- Fast Scan and Full Scan exclude Composer's `vendor/` directory by default. Existing custom exclusion lists retain their values.
+- Simplified the README around everyday use and documented PHP coverage and limits in the [scanning guide](docs/SCANNING.md#php-analysis-and-templates).
+- Added Laravel, Symfony, WordPress, and Blade Marketplace keywords. Categories remain **Linters** and **AI**.
+- Updated the bundled rule version to `2026.12.9`.
+
+### Validation
+
+- All 378 automated tests passed, along with lint, bundling, package-content checks, and 32 tests against the bundled PHP analysis and scan worker.
+
+### Upgrading
+
+- Run a fresh workspace scan to review the expanded PHP findings. Local input tracking does not resolve cross-file flows or arbitrary validators.
+- If you customize scan exclusions, add `**/vendor/**` to your lists to skip Composer dependencies during code scans.
+
 ## [2.0.0] — 2026-12-05
 
 A major expansion of language coverage, scan performance, and security review workflows. This release brings the scanner to **185 rules**, with individual language and framework controls and clearer evidence about what was checked.

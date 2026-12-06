@@ -1,3 +1,4 @@
+import { phpFrameworkRules } from "./phpFrameworkRules";
 export { additionalLanguageRules } from "./additionalLanguageRules";
 export { frameworkRules } from "./frameworkRules";
 import { frameworkRules } from "./frameworkRules";
@@ -31,6 +32,7 @@ export const ALL_RULES: SecurityRule[] = [
 	...cspRules,
 	...generalRules,
 	...phpRules,
+	...phpFrameworkRules,
 	...jsRules,
 	...sqlRules,
 	...additionalLanguageRules,

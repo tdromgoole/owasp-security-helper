@@ -1,7 +1,7 @@
 // Types shared across the extension
 
 export type Severity = "critical" | "warning" | "info";
-export type FrameworkId = "react" | "redux" | "express" | "django" | "flask" | "aspnet";
+export type FrameworkId = "react" | "redux" | "express" | "django" | "flask" | "aspnet" | "laravel" | "symfony" | "wordpress";
 export type Confidence = "low" | "medium";
 export interface EvidenceReference {
 	text: string;

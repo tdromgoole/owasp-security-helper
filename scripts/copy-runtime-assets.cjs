@@ -7,3 +7,5 @@ fs.copyFileSync(path.join(root, 'node_modules/sql.js/dist/sql-wasm.wasm'), path.
 for (const name of ['LICENSE.txt', 'ThirdPartyNoticeText.txt']) {
   fs.copyFileSync(path.join(root, 'node_modules/typescript', name), path.join(output, `typescript-${name}`));
 }
+
+fs.copyFileSync(path.join(root, 'node_modules/php-parser/LICENSE'), path.join(output, 'php-parser-LICENSE'));

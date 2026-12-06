@@ -1,9 +1,10 @@
+import { phpAnalysis, PHP_SYNTAX_RULES } from "./phpAnalysis";
 import { sqlCodeLines } from "./sqlText";
 import { javascriptAnalysis, SYNTAX_RULES } from "./javascriptAnalysis";
 import { suppressionReason, suppressionSource } from "./suppressions";
 import { ALL_RULES } from "./rules";
 import { SecurityFinding, SecurityRule, Severity } from "./types";
-import { isLanguageEnabled, LanguageConfiguration } from "./languageSupport";
+import { isLanguageEnabled, scanLanguage, LanguageConfiguration } from "./languageSupport";
 import { findingEvidence, patternEvidence, syntaxEvidence } from "./findingEvidence";
 import { frameworkRuleEnabled } from "./frameworkSupport";
 
@@ -70,7 +71,7 @@ function getIgnoreJustification(
 	* Scans a single TextDocument and returns all SecurityFindings.
 	*/
 export function scanDocumentWithConfiguration(document: ScanDocument, config: LanguageConfiguration, rules: SecurityRule[] = ALL_RULES): SecurityFinding[] {
-	const langId = document.languageId;
+	const langId = scanLanguage(document.languageId, document.uri?.fsPath);
 	if (!isLanguageEnabled(langId, config)) {
 		return [];
 	}
@@ -93,7 +94,8 @@ export function scanDocumentWithConfiguration(document: ScanDocument, config: La
 	const fullText = document.getText();
 	languageRules = languageRules.filter(rule => frameworkRuleEnabled(rule, fullText, config));
 	const sqlLines = langId === "sql" ? sqlCodeLines(fullText) : undefined;
-	const syntax = config.get("javascriptAnalysis", "syntax") === "syntax" ? javascriptAnalysis(fullText, langId, filePath) : undefined;
+	const php = langId === "php" ? phpAnalysis(fullText, filePath) : undefined;
+	const syntax = php ?? (config.get("javascriptAnalysis", "syntax") === "syntax" ? javascriptAnalysis(fullText, langId, filePath) : undefined);
 	const lineOffsets = [0];
 	if (syntax) { for (let index = 0; index < fullText.length; index++) { if (fullText[index] === "\n") { lineOffsets.push(index + 1); } } }
 	const positionAt = (offset: number): { line: number; character: number } => {
@@ -132,7 +134,7 @@ export function scanDocumentWithConfiguration(document: ScanDocument, config: La
 	}
 
 	for (const rule of languageRules) {
-		if (syntax && SYNTAX_RULES.has(rule.id)) { continue; }
+		if (syntax && (php ? PHP_SYNTAX_RULES : SYNTAX_RULES).has(rule.id)) { continue; }
 		if (ignoredSet.has(rule.id)) {
 			continue;
 		}

@@ -2,7 +2,7 @@ import type { FrameworkId, SecurityRule } from "./types";
 import type { LanguageConfiguration } from "./languageSupport";
 
 export const FRAMEWORK_LABELS: Record<FrameworkId, string> = {
-	react: "React / JSX", redux: "Redux", express: "Express", django: "Django", flask: "Flask", aspnet: "ASP.NET Core",
+	laravel: "Laravel", symfony: "Symfony", wordpress: "WordPress", react: "React / JSX", redux: "Redux", express: "Express", django: "Django", flask: "Flask", aspnet: "ASP.NET Core",
 };
 export const FRAMEWORK_IDS = Object.keys(FRAMEWORK_LABELS) as FrameworkId[];
 export function frameworkSettings(config: LanguageConfiguration): Record<FrameworkId, boolean> {

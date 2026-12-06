@@ -1,4 +1,4 @@
-import { LANGUAGE_GROUPS, enabledLanguageGroups, isLanguageEnabled, languageForPath } from "./languageSupport";
+import { LANGUAGE_GROUPS, enabledLanguageGroups, isLanguageEnabled, scanLanguage, languageForPath } from "./languageSupport";
 import { showLanguageSetup } from "./languageSetup";
 import { WorkspaceLanguageDetector } from "./languageDetection";
 import { compareScan, saveBaseline, ScanComparison } from "./scanBaseline";
@@ -25,7 +25,7 @@ import { convertReportToPdf } from "./pdfExporter";
 import { CvePanel } from "./cvePanel";
 import { getStatus as getCveStatus } from "./cveDatabase";
 
-const SUPPORTED_SELECTOR: vscode.DocumentSelector = LANGUAGE_GROUPS.flatMap(group => group.ids.map(language => ({ language })));
+const SUPPORTED_SELECTOR: vscode.DocumentSelector = [...LANGUAGE_GROUPS.flatMap(group => group.ids.map(language => ({ language }))), { pattern: "**/*.{php,phtml,inc}" }];
 
 export function activate(context: vscode.ExtensionContext): void {
 	context.subscriptions.push(vscode.commands.registerCommand("owaspHelper.setupLanguage", showLanguageSetup));
@@ -48,7 +48,7 @@ export function activate(context: vscode.ExtensionContext): void {
 		vscode.commands.registerCommand("owaspHelper.showScanLogs", () => scanLogs.show(true)));
 
 	async function backgroundScan(document: vscode.TextDocument, config: LanguageConfiguration, signal?: AbortSignal, interactive = false) {
-		if (!isLanguageEnabled(document.languageId, config)) { return { cached: false, findings: [] as SecurityFinding[] }; }
+		if (!isLanguageEnabled(scanLanguage(document.languageId, document.uri.fsPath), config)) { return { cached: false, findings: [] as SecurityFinding[] }; }
 		const result = await scanWorker.scan({ filePath: document.uri.fsPath, languageId: document.languageId, text: document.getText(),
 			settings: { severity: config.get("severity", "all"), ignoredRules: config.get("ignoredRules", []), javascriptAnalysis: config.get("javascriptAnalysis", "syntax"), minimumConfidence: config.get("minimumConfidence", "all"), frameworks: frameworkSettings(config) } },
 			{ signal, interactive, timeoutMs: config.get("scanTimeoutMs", 5000) });
@@ -153,7 +153,7 @@ export function activate(context: vscode.ExtensionContext): void {
 	async function scanAndPublish(document: vscode.TextDocument): Promise<void> {
 		const key = document.uri.fsPath;
 		editorRequests.get(key)?.abort();
-		if (!isLanguageEnabled(document.languageId, vscode.workspace.getConfiguration("owaspHelper"))) {
+		if (!isLanguageEnabled(scanLanguage(document.languageId, document.uri.fsPath), vscode.workspace.getConfiguration("owaspHelper"))) {
 			findingsCache.delete(document.uri.fsPath);
 			diagnosticCollection.delete(document.uri);
 			return;
@@ -214,7 +214,7 @@ export function activate(context: vscode.ExtensionContext): void {
 			const key = event.document.uri.fsPath;
 			editorRequests.get(key)?.abort();
 			clearTimeout(debounceTimers.get(key));
-			if (!isLanguageEnabled(event.document.languageId, vscode.workspace.getConfiguration("owaspHelper"))) { return; }
+			if (!isLanguageEnabled(scanLanguage(event.document.languageId, event.document.uri.fsPath), vscode.workspace.getConfiguration("owaspHelper"))) { return; }
 			debounceTimers.set(
 				key,
 				setTimeout(() => {
