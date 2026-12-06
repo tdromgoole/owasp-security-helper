@@ -382,6 +382,7 @@ export const inputValidationRules: SecurityRule[] = [
 
 	{
 		id: "IV-PY-DJANGO-CSRF-EXEMPT",
+		framework: "django",
 		category: "A04: Insecure Design",
 		title: "Django @csrf_exempt disables CSRF protection",
 		description:
@@ -402,6 +403,7 @@ export const inputValidationRules: SecurityRule[] = [
 
 	{
 		id: "IV-PY-DJANGO-ALLOWED-HOSTS",
+		framework: "django",
 		category: "A05: Security Misconfiguration",
 		title: "Django ALLOWED_HOSTS set to wildcard",
 		description:

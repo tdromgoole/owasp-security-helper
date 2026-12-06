@@ -9,6 +9,7 @@ export const jsRules: SecurityRule[] = [
 
 	{
 		id: "JS-DANGEROUS-INNER-HTML",
+		framework: "react",
 		category: "A03: Injection (XSS)",
 		title: "React dangerouslySetInnerHTML with non-literal value",
 		description:
@@ -188,6 +189,7 @@ export const jsRules: SecurityRule[] = [
 
 	{
 		id: "JS-SENDFILE-TRAVERSAL",
+		framework: "express",
 		category: "A01: Broken Access Control",
 		title: "res.sendFile() with user-controlled path",
 		description:
@@ -237,6 +239,7 @@ export const jsRules: SecurityRule[] = [
 
 	{
 		id: "JS-NO-RATE-LIMIT",
+		framework: "express",
 		category: "A07: Identification & Authentication Failures",
 		title: "Authentication route — confirm rate limiting is applied",
 		description:
@@ -290,6 +293,7 @@ export const jsRules: SecurityRule[] = [
 
 	{
 		id: "JS-INSECURE-COOKIE-OPTIONS",
+		framework: "express",
 		category: "A07: Identification & Authentication Failures",
 		title: "Express cookie set without secure/httpOnly flags",
 		description:

@@ -1,3 +1,8 @@
+export { additionalLanguageRules } from "./additionalLanguageRules";
+export { frameworkRules } from "./frameworkRules";
+import { frameworkRules } from "./frameworkRules";
+import { additionalLanguageRules } from "./additionalLanguageRules";
+export { sqlRules } from "./sqlRules";
 export { owaspRules } from "./owaspRules";
 export { cspRules } from "./cspRules";
 export { generalRules } from "./generalRules";
@@ -8,6 +13,7 @@ export { httpHeaderRules } from "./httpHeaderRules";
 export { inputValidationRules } from "./inputValidationRules";
 export { cisaRules } from "./cisaRules";
 
+import { sqlRules } from "./sqlRules";
 import { owaspRules } from "./owaspRules";
 import { cspRules } from "./cspRules";
 import { generalRules } from "./generalRules";
@@ -26,6 +32,9 @@ export const ALL_RULES: SecurityRule[] = [
 	...generalRules,
 	...phpRules,
 	...jsRules,
+	...sqlRules,
+	...additionalLanguageRules,
+	...frameworkRules,
 	...phpInputValidationRules,
 	...httpHeaderRules,
 	...inputValidationRules,

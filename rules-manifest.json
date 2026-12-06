@@ -1,7 +1,7 @@
 {
-	"rulesVersion": "2026.11.1",
-	"lastUpdated": "2026-11-17",
+	"rulesVersion": "2026.12.8",
+	"lastUpdated": "2026-12-05",
 	"owaspCoverage": "OWASP Top 10 (2021) — A01 through A10",
 	"changelogUrl": "https://github.com/tdromgoole/owasp-security-helper/releases",
-	"releaseNotes": "v1.2.0: Broader dependency coverage, clearer incomplete-check reporting, separate local CVE candidates, and safer PHP finding handling. Includes all 133 security rules."
+	"releaseNotes": "OWASP Security Helper 2.0 expands coverage to 185 rules with language and framework switches, automatic language selection, background scanning, confidence and evidence, safer editor actions, SARIF export, and more reliable dependency checks with pagination, cancellation, and per-scan metadata reuse."
 }

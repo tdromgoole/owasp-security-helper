@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { suppressionSource } from "./suppressions";
+import { diagnosticFinding } from "./diagnosticSnapshots";
 import { ALL_RULES } from "./rules";
 import { SecurityRule } from "./types";
 const RULE_MAP = new Map<string, SecurityRule>(ALL_RULES.map((r) => [r.id, r]));
@@ -30,33 +30,16 @@ export class SecurityCodeActionProvider implements vscode.CodeActionProvider {
 			if (!rule) {
 				continue;
 			}
+			const finding = diagnosticFinding(document, diag);
+			if (!finding) { continue; }
 
-			// ── Quick Fix: apply fixReplacer if available ────────────────────────
-			// Skip code-level replacements for config file formats — a Node.js
-			// fixReplacer outputting e.g. process.env.SECRET_VALUE would corrupt XML.
-			const isConfigFile =
-				document.languageId === "xml" ||
-				document.languageId === "apacheconf";
-			if (rule.fixReplacer && !isConfigFile) {
-				const line = document.lineAt(diag.range.start.line);
-				const lineText = line.text;
-				const pattern = rule.patterns[0];
-				pattern.lastIndex = 0;
-				const match = pattern.exec(lineText);
-				if (match) {
-					const fixed = rule.fixReplacer(lineText, match);
-					if (fixed !== lineText) {
-						const fix = new vscode.CodeAction(
-							`Fix: ${rule.fixDescription ?? rule.title}`,
-							vscode.CodeActionKind.QuickFix,
-						);
-						fix.edit = new vscode.WorkspaceEdit();
-						fix.edit.replace(document.uri, line.range, fixed);
-						fix.diagnostics = [diag];
-						fix.isPreferred = true;
-						actions.push(fix);
-					}
-				}
+			// Only worker-produced, syntax-derived edits are eligible for a direct fix.
+			if (finding.suggestedFix) {
+				const fix = new vscode.CodeAction(`Fix: ${finding.suggestedFix.title}`, vscode.CodeActionKind.QuickFix);
+				fix.command = { command: "owaspHelper.applySecurityFix", title: finding.suggestedFix.title, arguments: [document, diag] };
+				fix.diagnostics = [diag];
+				fix.isPreferred = false;
+				actions.push(fix);
 			}
 
 			// ── Quick Fix: show fix guidance if fixDescription is available ─────────
@@ -85,9 +68,7 @@ export class SecurityCodeActionProvider implements vscode.CodeActionProvider {
 			);
 			suppress.command = {
 				command: "owaspHelper.suppressFinding", title: "Suppress Finding",
-				arguments: [{ rule, filePath: document.uri.fsPath, line: diag.range.start.line,
-					reviewedSource: rule.documentMustMatch ? suppressionSource(document.getText(), 0, true) : document.lineAt(diag.range.start.line).text,
-					documentLevel: !!rule.documentMustMatch }],
+				arguments: [finding],
 			};
 			suppress.diagnostics = [diag];
 			actions.push(suppress);
@@ -115,7 +96,7 @@ export class SecurityCodeActionProvider implements vscode.CodeActionProvider {
 			askCopilot.command = {
 				command: "owaspHelper.askCopilotToFix",
 				title: "Ask Copilot to Fix",
-				arguments: [rule, diag, document],
+				arguments: [rule, diag, document, document.version],
 			};
 			askCopilot.diagnostics = [diag];
 			actions.push(askCopilot);

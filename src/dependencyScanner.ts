@@ -1,4 +1,7 @@
-import * as https from "https";
+import { dependencyScanGlob } from "./languageSupport";
+import { fetchDependencyJson as fetchJson, DEPENDENCY_REQUEST_TIMEOUT_MS } from "./dependencyHttp";
+import { performance } from "perf_hooks";
+import { DependencyLookupCache } from "./dependencyLookupCache";
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
@@ -21,6 +24,9 @@ export interface DependencyResult {
 	resolvedVersion: string;
 	checkStatus: "checked" | "failed" | "unresolved";
 	checkError?: string;
+	/** Registry/latest-version and maintenance lookups, separate from the OSV verdict. */
+	metadataStatus?: "complete" | "incomplete" | "cancelled";
+	metadataErrors?: string[];
 	checkedAt?: string;
 	versionSource?: "lockfile" | "manifest pin" | "unresolved";
 	installationLocation?: string;
@@ -93,77 +99,6 @@ function isNewer(current: string, latest: string): boolean {
 		}
 	}
 	return false;
-}
-
-/** Fetch JSON over HTTPS. Supports GET and POST. */
-function fetchJson<T>(url: string, postBody?: string): Promise<T> {
-	return new Promise((resolve, reject) => {
-		let parsed: URL;
-		try {
-			parsed = new URL(url);
-		} catch {
-			reject(new Error(`Invalid URL: ${url}`));
-			return;
-		}
-		if (parsed.protocol !== "https:") {
-			reject(new Error("Only HTTPS requests are permitted"));
-			return;
-		}
-		const bodyBytes = postBody ? Buffer.from(postBody, "utf8") : undefined;
-		const options: https.RequestOptions = {
-			hostname: parsed.hostname,
-			path: parsed.pathname + parsed.search,
-			port: parsed.port || undefined,
-			method: bodyBytes ? "POST" : "GET",
-			headers: {
-				"User-Agent": "owasp-security-helper-vscode/1.0",
-				Accept: "application/json",
-				...(bodyBytes
-					? {
-							"Content-Type": "application/json",
-							"Content-Length": bodyBytes.length,
-						}
-					: {}),
-			},
-			timeout: 15000,
-		};
-		const req = https.request(options, (res) => {
-			if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
-				res.resume();
-				reject(new Error(`HTTP ${res.statusCode} from ${parsed.hostname}`));
-				return;
-			}
-			const chunks: Buffer[] = [];
-			res.on("data", (chunk: unknown) =>
-				chunks.push(
-					Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)),
-				),
-			);
-			res.on("end", () => {
-				try {
-					resolve(
-						JSON.parse(Buffer.concat(chunks).toString("utf8")) as T,
-					);
-				} catch {
-					reject(
-						new Error(
-							`Invalid JSON response from ${parsed.hostname}`,
-						),
-					);
-				}
-			});
-			res.on("error", reject);
-		});
-		req.on("error", reject);
-		req.on("timeout", () => {
-			req.destroy();
-			reject(new Error(`Request timed out: ${parsed.hostname}`));
-		});
-		if (bodyBytes) {
-			req.write(bodyBytes);
-		}
-		req.end();
-	});
 }
 
 /** Run an array of async tasks with bounded parallelism. */
@@ -424,14 +359,28 @@ interface OsvVuln {
 }
 
 interface OsvBatchResponse {
-	results: Array<{ vulns?: OsvVuln[] }>;
+	results: Array<{ vulns?: OsvVuln[]; next_page_token?: string }>;
+}
+
+function validOsvVuln(v: OsvVuln): boolean {
+	return !!v && typeof v.id === "string" && !!v.id.trim()
+		&& (v.summary === undefined || typeof v.summary === "string")
+		&& (v.database_specific === undefined || !!v.database_specific && typeof v.database_specific === "object" && !Array.isArray(v.database_specific))
+		&& (v.references === undefined || Array.isArray(v.references) && v.references.every(ref => ref && typeof ref.type === "string" && typeof ref.url === "string"));
+}
+function advisoryUrl(v: OsvVuln): string {
+	const candidate = v.references?.find(ref => ref.type === "WEB")?.url;
+	if (candidate) {
+		try { const url = new URL(candidate); if (["http:", "https:"].includes(url.protocol) && !url.username && !url.password) { return url.href; } } catch { /* use OSV record */ }
+	}
+	return `https://osv.dev/vulnerability/${encodeURIComponent(v.id)}`;
 }
 
 function osvSeverity(vuln: OsvVuln): DependencyVuln["severity"] {
 	// GitHub Advisory Database includes textual severity in database_specific
 	const dbSev = vuln.database_specific?.["severity"];
-	if (dbSev) {
-		const s = String(dbSev).toLowerCase();
+	if (typeof dbSev === "string") {
+		const s = dbSev.toLowerCase();
 		if (s === "critical") {
 			return "critical";
 		}
@@ -464,7 +413,11 @@ function osvSeverity(vuln: OsvVuln): DependencyVuln["severity"] {
 	return "unknown";
 }
 
-async function queryOsvBatch(
+export const OSV_SCAN_LIMITS = Object.freeze({ batchSize: 500, maxPages: 10, maxTokenCharacters: 1024,
+	maxPackageAdvisories: 5000, maxTotalAdvisories: 50000, maxRetainedBytes: 16 * 1024 * 1024, batchTimeoutMs: 30000 });
+type OsvScanLimits = { [Key in keyof typeof OSV_SCAN_LIMITS]: number };
+
+export async function queryOsvBatch(
 	queries: Array<{
 		idx: number;
 		name: string;
@@ -472,54 +425,67 @@ async function queryOsvBatch(
 		ecosystem: string;
 	}>,
 	errors: Map<number, string>,
+	signal: AbortSignal,
+	limits: OsvScanLimits = OSV_SCAN_LIMITS,
 ): Promise<Map<number, DependencyVuln[]>> {
 	const resultMap = new Map<number, DependencyVuln[]>();
-	if (queries.length === 0) {
-		return resultMap;
+	for (const [key, value] of Object.entries(limits)) {
+		if (!Number.isSafeInteger(value) || value <= 0 || value > OSV_SCAN_LIMITS[key as keyof OsvScanLimits]) { throw new Error("Invalid OSV scan limits"); }
 	}
-
-	const BATCH = 500;
-	for (let start = 0; start < queries.length; start += BATCH) {
-		const chunk = queries.slice(start, start + BATCH);
-		const body = {
-			queries: chunk.map((q) => ({
-				package: { name: q.name, ecosystem: q.ecosystem },
-				version: q.version,
-			})),
-		};
-		try {
-			const response = await fetchJson<OsvBatchResponse>(
-				"https://api.osv.dev/v1/querybatch",
-				JSON.stringify(body),
-			);
-			if (!Array.isArray(response.results) || response.results.length !== chunk.length ||
-				response.results.some((r) => !r || typeof r !== "object" ||
-					(r.vulns !== undefined && (!Array.isArray(r.vulns) || r.vulns.some((v) => !v || typeof v.id !== "string"))))) {
-				throw new Error("Incomplete OSV response");
+	let retainedBytes = 0, totalAdvisories = 0, globalLimitError: string | undefined;
+	for (let start = 0; start < queries.length; start += limits.batchSize) {
+		if (signal.aborted || globalLimitError) {
+			for (const query of queries.slice(start)) { errors.set(query.idx, signal.aborted ? "Dependency check cancelled" : globalLimitError!); }
+			break;
+		}
+		let pending = queries.slice(start, start + limits.batchSize).map(query => ({ query, pageToken: "", pages: 0,
+			seenTokens: new Set<string>(), ids: new Set<string>(), advisories: [] as DependencyVuln[] }));
+		const deadline = performance.now() + limits.batchTimeoutMs;
+		while (pending.length) {
+			try {
+				if (signal.aborted) { throw new Error("Dependency check cancelled"); }
+				if (globalLimitError) { throw new Error(globalLimitError); }
+				const remainingMs = deadline - performance.now();
+				if (remainingMs <= 0) { throw new Error("OSV pagination deadline exceeded; results incomplete"); }
+				const body = { queries: pending.map(({ query, pageToken }) => ({ package: { name: query.name, ecosystem: query.ecosystem },
+					version: query.version, ...(pageToken ? { page_token: pageToken } : {}) })) };
+				const response = await fetchJson<OsvBatchResponse>("https://api.osv.dev/v1/querybatch", JSON.stringify(body),
+					{ signal, timeoutMs: Math.min(DEPENDENCY_REQUEST_TIMEOUT_MS, remainingMs) });
+				if (signal.aborted) { throw new Error("Dependency check cancelled"); }
+				if (performance.now() >= deadline) { throw new Error("OSV pagination deadline exceeded; results incomplete"); }
+				if (!Array.isArray(response?.results) || response.results.length !== pending.length ||
+					response.results.some(r => !r || typeof r !== "object" || Array.isArray(r) ||
+						(r.next_page_token !== undefined && typeof r.next_page_token !== "string") ||
+						(r.vulns !== undefined && (!Array.isArray(r.vulns) || !r.vulns.every(validOsvVuln))))) { throw new Error("Incomplete OSV response"); }
+				const next: typeof pending = [];
+				response.results.forEach((result, index) => {
+					const state = pending[index], idx = state.query.idx;
+					state.pages++;
+					resultMap.set(idx, state.advisories);
+					for (const vuln of result.vulns ?? []) {
+						if (state.ids.has(vuln.id)) { continue; }
+						if (state.advisories.length >= limits.maxPackageAdvisories) { errors.set(idx, "OSV package advisory limit exceeded; results incomplete"); break; }
+						const advisory: DependencyVuln = { id: vuln.id, source: "OSV", summary: vuln.summary ?? vuln.id,
+							severity: osvSeverity(vuln), url: advisoryUrl(vuln) };
+						const bytes = Buffer.byteLength(JSON.stringify(advisory), "utf8");
+						if (totalAdvisories >= limits.maxTotalAdvisories || retainedBytes + bytes > limits.maxRetainedBytes) {
+							globalLimitError = "OSV scan advisory count or byte limit exceeded; results incomplete";
+							errors.set(idx, globalLimitError); break;
+						}
+						state.ids.add(vuln.id); state.advisories.push(advisory); totalAdvisories++; retainedBytes += bytes;
+					}
+					if (errors.has(idx) || !result.next_page_token) { return; }
+					const token = result.next_page_token;
+					if (token.length > limits.maxTokenCharacters) { errors.set(idx, "OSV pagination token limit exceeded; results incomplete"); }
+					else if (state.seenTokens.has(token)) { errors.set(idx, "OSV repeated a pagination token; results incomplete"); }
+					else if (state.pages >= limits.maxPages) { errors.set(idx, "OSV page limit exceeded; results incomplete"); }
+					else { state.seenTokens.add(token); state.pageToken = token; next.push(state); }
+				});
+				pending = next;
+			} catch (error) {
+				for (const state of pending) { errors.set(state.query.idx, error instanceof Error ? error.message : String(error)); }
+				break;
 			}
-			response.results.forEach((r, i) => {
-				const orig = chunk[i];
-				if (!orig) {
-					return;
-				}
-				resultMap.set(
-					orig.idx,
-					(r.vulns ?? []).map(
-						(v): DependencyVuln => ({
-							id: v.id,
-							source: "OSV",
-							summary: v.summary ?? v.id,
-							severity: osvSeverity(v),
-							url:
-								v.references?.find((ref) => ref.type === "WEB")
-									?.url ??
-								`https://osv.dev/vulnerability/${v.id}`,
-						}),
-					),
-				);
-			});
-		} catch (error) {
-			for (const query of chunk) { errors.set(query.idx, error instanceof Error ? error.message : String(error)); }
 		}
 	}
 	return resultMap;
@@ -527,13 +493,23 @@ async function queryOsvBatch(
 
 // ── Latest version APIs ───────────────────────────────────────────────────────
 
-async function getNpmLatest(name: string): Promise<string | null> {
+interface LookupContext { signal: AbortSignal; errors: string[]; cache: DependencyLookupCache; }
+function lookupFailure(context: LookupContext, lookup: string, error: unknown): void {
+	context.errors.push(`${lookup}: ${error instanceof Error ? error.message : String(error)}`);
+}
+
+async function getNpmLatest(name: string, context: LookupContext): Promise<string | null> {
 	try {
-		const data = await fetchJson<Record<string, string>>(
-			`https://registry.npmjs.org/-/package/${encodeURIComponent(name)}/dist-tags`,
-		);
-		return data["latest"] ?? null;
-	} catch {
+		return await context.cache.run(JSON.stringify(["npm-latest", name]), async () => {
+			const data = await fetchJson<Record<string, string>>(
+				`https://registry.npmjs.org/-/package/${encodeURIComponent(name)}/dist-tags`,
+				undefined, { signal: context.signal },
+			);
+			if (typeof data?.latest !== "string" || !data.latest) { throw new Error("Latest version missing from registry response"); }
+			return data.latest;
+		});
+	} catch (error) {
+		lookupFailure(context, "npm latest version", error);
 		return null;
 	}
 }
@@ -543,43 +519,52 @@ interface PypiPackageInfo {
 	deprecated: string | null;
 }
 
-async function getPypiInfo(name: string): Promise<PypiPackageInfo> {
+async function getPypiInfo(name: string, context: LookupContext): Promise<PypiPackageInfo> {
 	try {
-		const data = await fetchJson<{
-			info: { version: string; classifiers: string[] };
-		}>(`https://pypi.org/pypi/${encodeURIComponent(name)}/json`);
-		const latest = data.info?.version ?? null;
-		const classifiers: string[] = data.info?.classifiers ?? [];
-		const isInactive = classifiers.some((c) =>
-			c.includes("Development Status :: 7 - Inactive"),
-		);
-		return {
-			latest,
-			deprecated: isInactive
-				? "Package is marked as Inactive on PyPI"
-				: null,
-		};
-	} catch {
+		return await context.cache.run(JSON.stringify(["pypi-info", name]), async () => {
+			const data = await fetchJson<{
+				info: { version: string; classifiers: string[] };
+			}>(`https://pypi.org/pypi/${encodeURIComponent(name)}/json`, undefined, { signal: context.signal });
+			if (typeof data?.info?.version !== "string" || !data.info.version || !Array.isArray(data.info.classifiers)
+				|| data.info.classifiers.some(c => typeof c !== "string")) { throw new Error("Incomplete PyPI metadata response"); }
+			const latest = data.info?.version ?? null;
+			const classifiers: string[] = data.info?.classifiers ?? [];
+			const isInactive = classifiers.some((c) =>
+				c.includes("Development Status :: 7 - Inactive"),
+			);
+			return {
+				latest,
+				deprecated: isInactive
+					? "Package is marked as Inactive on PyPI"
+					: null,
+			};
+		});
+	} catch (error) {
+		lookupFailure(context, "PyPI metadata", error);
 		return { latest: null, deprecated: null };
 	}
 }
 
-async function getPackagistLatest(name: string): Promise<string | null> {
+async function getPackagistLatest(name: string, context: LookupContext): Promise<string | null> {
 	try {
-		const data = await fetchJson<{
-			packages: Record<string, Array<{ version: string }>>;
-		}>(`https://packagist.org/p2/${name}.json`);
-		const versions = data.packages?.[name];
-		if (!Array.isArray(versions)) {
-			return null;
-		}
-		const stable = versions
-			.map((v) =>
-				v.version.startsWith("v") ? v.version.slice(1) : v.version,
-			)
-			.filter((v) => /^\d/.test(v) && !/dev|alpha|beta|rc/i.test(v));
-		return stable[0] ?? null;
-	} catch {
+		return await context.cache.run(JSON.stringify(["packagist-latest", name]), async () => {
+			const data = await fetchJson<{
+				packages: Record<string, Array<{ version: string }>>;
+			}>(`https://packagist.org/p2/${name.split("/").map(encodeURIComponent).join("/")}.json`, undefined, { signal: context.signal });
+			const versions = data.packages?.[name];
+			if (!Array.isArray(versions) || versions.some(v => !v || typeof v.version !== "string")) {
+				throw new Error("Incomplete Packagist metadata response");
+			}
+			const stable = versions
+				.map((v) =>
+					v.version.startsWith("v") ? v.version.slice(1) : v.version,
+				)
+				.filter((v) => /^\d/.test(v) && !/dev|alpha|beta|rc/i.test(v));
+			if (!stable.length) { throw new Error("Stable version unavailable in Packagist metadata"); }
+			return stable[0];
+		});
+	} catch (error) {
+		lookupFailure(context, "Packagist latest version", error);
 		return null;
 	}
 }
@@ -620,38 +605,47 @@ interface EolCycle {
 async function checkEndOfLifeDate(
 	name: string,
 	version: string,
+	context: LookupContext,
 ): Promise<string | null> {
 	const product = EOL_DATE_MAP[name];
 	if (!product) {
 		return null;
 	}
 	try {
-		const cycles = await fetchJson<EolCycle[]>(
-			`https://endoflife.date/api/${encodeURIComponent(product)}.json`,
-		);
-		const parts = version.replace(/^v/, "").split(".");
-		// Try major.minor first, then major only
-		const cyclesToTry = [parts.slice(0, 2).join("."), parts[0]].filter(
-			Boolean,
-		);
-		for (const cycle of cyclesToTry) {
-			const found = cycles.find((c) => String(c.cycle) === cycle);
-			if (!found) {
-				continue;
-			}
-			if (found.eol === false) {
-				return null; // not yet EOL
-			}
-			if (typeof found.eol === "string") {
-				const eolDate = new Date(found.eol);
-				if (!isNaN(eolDate.getTime()) && eolDate <= new Date()) {
-					return `End of life since ${found.eol} (source: endoflife.date)`;
+		return await context.cache.run(JSON.stringify(["lifecycle", product, version]), async () => {
+			const cycles = await fetchJson<EolCycle[]>(
+				`https://endoflife.date/api/${encodeURIComponent(product)}.json`,
+				undefined, { signal: context.signal },
+			);
+			if (!Array.isArray(cycles) || cycles.some(c => !c || typeof c.cycle !== "string"
+				|| typeof c.eol !== "boolean" && typeof c.eol !== "string")) { throw new Error("Incomplete end-of-life response"); }
+			const parts = version.replace(/^v/, "").split(".");
+			// Try major.minor first, then major only
+			const cyclesToTry = [parts.slice(0, 2).join("."), parts[0]].filter(
+				Boolean,
+			);
+			for (const cycle of cyclesToTry) {
+				const found = cycles.find((c) => String(c.cycle) === cycle);
+				if (!found) {
+					continue;
 				}
+				if (found.eol === false) {
+					return null; // not yet EOL
+				}
+				if (found.eol === true) { return "End of life (source: endoflife.date)"; }
+				if (typeof found.eol === "string") {
+					const eolDate = new Date(found.eol);
+					if (isNaN(eolDate.getTime())) { throw new Error("Invalid end-of-life date"); }
+					if (!isNaN(eolDate.getTime()) && eolDate <= new Date()) {
+						return `End of life since ${found.eol} (source: endoflife.date)`;
+					}
+				}
+				return null;
 			}
-			return null;
-		}
-	} catch {
-		/* endoflife.date unavailable or product not found — silently ignore */
+			throw new Error("No matching release cycle in end-of-life metadata");
+		});
+	} catch (error) {
+		lookupFailure(context, "End-of-life metadata", error);
 	}
 	return null;
 }
@@ -663,17 +657,24 @@ async function checkEndOfLifeDate(
 async function checkNpmDeprecated(
 	name: string,
 	version: string,
+	context: LookupContext,
 ): Promise<string | null> {
 	try {
-		// Scoped packages: @scope/name → @scope%2Fname in URL path
-		const npmPath = name.startsWith("@")
-			? "@" + encodeURIComponent(name.slice(1))
-			: encodeURIComponent(name);
-		const data = await fetchJson<{ deprecated?: string }>(
-			`https://registry.npmjs.org/${npmPath}/${encodeURIComponent(version)}`,
-		);
-		return typeof data.deprecated === "string" ? data.deprecated : null;
-	} catch {
+		return await context.cache.run(JSON.stringify(["npm-maintenance", name, version]), async () => {
+			// Scoped packages: @scope/name → @scope%2Fname in URL path
+			const npmPath = name.startsWith("@")
+				? "@" + encodeURIComponent(name.slice(1))
+				: encodeURIComponent(name);
+			const data = await fetchJson<{ name: string; version: string; deprecated?: string }>(
+				`https://registry.npmjs.org/${npmPath}/${encodeURIComponent(version)}`,
+				undefined, { signal: context.signal },
+			);
+			if (!data || typeof data !== "object" || Array.isArray(data) || data.name !== name || data.version !== version
+				|| data.deprecated !== undefined && typeof data.deprecated !== "string") { throw new Error("Invalid npm maintenance response"); }
+			return typeof data.deprecated === "string" ? data.deprecated : null;
+		});
+	} catch (error) {
+		lookupFailure(context, "npm maintenance metadata", error);
 		return null;
 	}
 }
@@ -690,16 +691,27 @@ export interface ScanDependenciesOptions {
 export async function scanDependencies(
 	options: ScanDependenciesOptions = {},
 ): Promise<DependencyResult[]> {
-	const { progress, token, extensionContext } = options;
+	const controller = new AbortController();
+	const cancellation = options.token?.onCancellationRequested?.(() => controller.abort());
+	if (options.token?.isCancellationRequested) { controller.abort(); }
+	try { return await scanDependenciesWithSignal(options, controller.signal); }
+	finally { cancellation?.dispose(); }
+}
+
+async function scanDependenciesWithSignal(options: ScanDependenciesOptions, signal: AbortSignal): Promise<DependencyResult[]> {
+	const { progress, extensionContext } = options;
 	const report = (msg: string) => progress?.report({ message: msg });
 
 	// 1. Discover manifest files
+	if (signal.aborted) { return []; }
 	report("Finding dependency files…");
+	const manifestGlob = dependencyScanGlob(vscode.workspace.getConfiguration("owaspHelper"));
+	if (!manifestGlob) { return []; }
 	const fileUris = await vscode.workspace.findFiles(
-		"{**/package.json,**/requirements.txt,**/composer.json,**/poetry.lock,**/Pipfile.lock}",
+		manifestGlob,
 		"{**/node_modules/**,**/.venv/**,**/vendor/**,**/out/**,**/dist/**}",
 	);
-	if (token?.isCancellationRequested || fileUris.length === 0) {
+	if (signal.aborted || fileUris.length === 0) {
 		return [];
 	}
 
@@ -716,6 +728,7 @@ export async function scanDependencies(
 	const rawDeps: RawDep[] = [];
 
 	for (const uri of fileUris) {
+		if (signal.aborted) { return []; }
 		const filePath = uri.fsPath;
 		const dir = path.dirname(filePath);
 		const base = path.basename(filePath);
@@ -779,7 +792,7 @@ export async function scanDependencies(
 		}
 	}
 
-	if (rawDeps.length === 0 || token?.isCancellationRequested) {
+	if (rawDeps.length === 0 || signal.aborted) {
 		return [];
 	}
 
@@ -800,11 +813,8 @@ export async function scanDependencies(
 		.filter((q) => /^\d/.test(q.version)); // only proper semver versions
 
 	const checkErrors = new Map<number, string>();
-	const vulnMap = await queryOsvBatch(osvQueries, checkErrors);
+	const vulnMap = await queryOsvBatch(osvQueries, checkErrors, signal);
 	const checkedAt = new Date().toISOString();
-	if (token?.isCancellationRequested) {
-		return [];
-	}
 
 	// 4. Fetch latest versions and EOL/deprecation status with bounded concurrency
 	report("Fetching latest versions and EOL status…");
@@ -812,47 +822,58 @@ export async function scanDependencies(
 	interface DepCheckResult {
 		latest: string | null;
 		deprecated: string | null;
+		metadataStatus: "complete" | "incomplete" | "cancelled";
+		metadataErrors: string[];
 	}
+	const metadataCache = new DependencyLookupCache(signal);
 
 	const latestTasks = rawDeps.map(
 		(dep) => async (): Promise<DepCheckResult> => {
-			if (token?.isCancellationRequested) {
-				return { latest: null, deprecated: null };
+			if (signal.aborted) {
+				return { latest: null, deprecated: null, metadataStatus: "cancelled", metadataErrors: ["Dependency check cancelled"] };
 			}
+			const context: LookupContext = { signal, errors: [], cache: metadataCache };
+			if (!dep.resolvedVersion) { context.errors.push("Exact installed version unavailable; version-specific maintenance checks skipped"); }
+			const metadata = () => ({ metadataStatus: signal.aborted ? "cancelled" as const : context.errors.length ? "incomplete" as const : "complete" as const,
+				metadataErrors: context.errors });
 			if (dep.ecosystem === "npm") {
 				const [latest, npmDep, eolDep] = await Promise.all([
-					getNpmLatest(dep.name),
-					checkNpmDeprecated(dep.name, dep.resolvedVersion),
-					checkEndOfLifeDate(dep.name, dep.resolvedVersion),
+					getNpmLatest(dep.name, context),
+					dep.resolvedVersion ? checkNpmDeprecated(dep.name, dep.resolvedVersion, context) : null,
+					dep.resolvedVersion ? checkEndOfLifeDate(dep.name, dep.resolvedVersion, context) : null,
 				]);
-				return { latest, deprecated: npmDep ?? eolDep };
+				return { latest, deprecated: npmDep ?? eolDep, ...metadata() };
 			}
 			if (dep.ecosystem === "pypi") {
 				const [info, eolDep] = await Promise.all([
-					getPypiInfo(dep.name),
-					checkEndOfLifeDate(dep.name, dep.resolvedVersion),
+					getPypiInfo(dep.name, context),
+					dep.resolvedVersion ? checkEndOfLifeDate(dep.name, dep.resolvedVersion, context) : null,
 				]);
 				return {
 					latest: info.latest,
 					deprecated: info.deprecated ?? eolDep,
+					...metadata(),
 				};
 			}
 			if (dep.ecosystem === "packagist") {
 				return {
-					latest: await getPackagistLatest(dep.name),
+					latest: await getPackagistLatest(dep.name, context),
 					deprecated: null,
+					...metadata(),
 				};
 			}
-			return { latest: null, deprecated: null };
+			return { latest: null, deprecated: null, ...metadata() };
 		},
 	);
-	const depCheckResults = await withConcurrency(latestTasks, 8);
+	let depCheckResults: DepCheckResult[];
+	try { depCheckResults = await withConcurrency(latestTasks, 8); }
+	finally { metadataCache.dispose(); }
 
 	// 5. Augment with local CVE DB (if available and not cancelled)
 	const localCveMap = new Map<number, DependencyVuln[]>();
 	let localDatabase: NonNullable<DependencyResult["localDatabase"]> = { status: extensionContext ? "unavailable" : "not used", lastUpdated: null, candidateLookup: "not run" };
 	const localFailed = new Set<number>();
-	if (extensionContext && !token?.isCancellationRequested) {
+	if (extensionContext && !signal.aborted) {
 		report("Cross-referencing local CVE database…");
 		try {
 			const { searchByPackageName, getStatus } =
@@ -861,7 +882,7 @@ export async function scanDependencies(
 			localDatabase = { status: dbStatus.downloaded ? "available" : "not downloaded", lastUpdated: dbStatus.lastUpdated, staleAfterDays: vscode.workspace.getConfiguration("owaspHelper").get<number>("cveStalenessDays", 7), candidateLookup: dbStatus.downloaded ? "attempted" : "not run" };
 			if (dbStatus.downloaded) {
 				const localTasks = rawDeps.map((dep, idx) => async () => {
-					if (token?.isCancellationRequested) {
+					if (signal.aborted) {
 						return;
 					}
 					try {
@@ -907,6 +928,8 @@ export async function scanDependencies(
 		const localVulns = localCveMap.get(i) ?? [];
 		return {
 			name: dep.name,
+			metadataStatus: depCheckResults[i]?.metadataStatus ?? "incomplete",
+			metadataErrors: depCheckResults[i]?.metadataErrors ?? ["Metadata checks did not complete"],
 			checkError: checkErrors.get(i),
 			checkedAt,
 			versionSource: !dep.resolvedVersion ? "unresolved" as const : /(?:package-lock\.json|composer\.lock|poetry\.lock|Pipfile\.lock)$/.test(dep.sourceFile) ? "lockfile" as const : "manifest pin" as const,
@@ -919,7 +942,7 @@ export async function scanDependencies(
 			isOutdated: dep.resolvedVersion !== "" && latest !== null && isNewer(dep.resolvedVersion, latest),
 			vulnerabilities: osvVulns,
 			localCandidates: localVulns,
-			checkStatus: !dep.resolvedVersion ? "unresolved" : vulnMap.has(i) ? "checked" : "failed",
+			checkStatus: !dep.resolvedVersion ? "unresolved" : !checkErrors.has(i) && vulnMap.has(i) ? "checked" : "failed",
 			ecosystem: dep.ecosystem,
 			sourceFile: dep.sourceFile,
 			isDeprecated: deprecated !== null,

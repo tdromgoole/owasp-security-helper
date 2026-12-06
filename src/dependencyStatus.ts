@@ -11,6 +11,9 @@ export function dependencyWarnings(results: DependencyResult[]): string[] {
 		if (r.latestVersion === null) {
 			warnings.push(`${label}: latest version unavailable.`);
 		}
+		if (r.metadataStatus === "incomplete" || r.metadataStatus === "cancelled") {
+			warnings.push(`${label}: registry/maintenance checks ${r.metadataStatus}; ${(r.metadataErrors ?? []).join("; ") || "details unavailable"}.`);
+		}
 		return warnings;
 	});
 }

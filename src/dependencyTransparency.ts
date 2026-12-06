@@ -31,7 +31,9 @@ export function dependencyTransparencyHtml(results: DependencyResult[]): string 
 			`<li>${escapeHtml(v.source ?? (r.localCandidates?.includes(v) ? "CVE List V5 (name match)" : "OSV"))}: <a href="${escapeHtml(v.url)}">${escapeHtml(v.id)}</a></li>`).join("");
 		return `<tr><td>${escapeHtml(r.ecosystem)}: <strong>${escapeHtml(r.name)}</strong><br>${escapeHtml(r.sourceFile)}</td>
 			<td>${escapeHtml(r.resolvedVersion || "Unresolved")}<br>Version source: ${escapeHtml(r.versionSource ?? "not recorded")}<br>Recorded requirement/version: ${escapeHtml(r.requestedVersion)}</td>
-			<td>${escapeHtml(outcome)}<br>${r.checkStatus === "unresolved" ? "OSV lookup: not attempted" : "OSV lookup time: " + escapeHtml(r.checkedAt ?? "not recorded")}<ul>${advisories}</ul>${r.localDatabase?.candidateLookup === "failed" ? "Local candidate lookup failed." : ""}</td>
+			<td>${escapeHtml(outcome)}<br>${r.checkStatus === "unresolved" ? "OSV lookup: not attempted" : "OSV lookup time: " + escapeHtml(r.checkedAt ?? "not recorded")}<ul>${advisories}</ul>${r.localDatabase?.candidateLookup === "failed" ? "Local candidate lookup failed." : ""}
+			<br>Registry / maintenance: ${escapeHtml(r.metadataStatus ?? "status not recorded")}
+			${r.metadataErrors?.length ? `<ul>${r.metadataErrors.map(error => `<li>${escapeHtml(error)}</li>`).join("")}</ul>` : ""}</td>
 			<td>${escapeHtml(chain)}${r.installationLocation ? `<br>Lockfile location: ${escapeHtml(r.installationLocation)}` : ""}</td></tr>`;
 	};
 	const databases = [...new Set(results.map(localDatabaseDescription))];

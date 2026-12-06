@@ -32,6 +32,10 @@ const https = {
     req.write = (chunk) => { body += chunk.toString(); };
     req.destroy = () => {};
     req.end = () => queueMicrotask(() => {
+      if (options.hostname !== 'api.osv.dev' && responseMode === 'registry-error') {
+        req.emit('error', new Error('<registry unavailable>'));
+        return;
+      }
       if (options.hostname === 'api.osv.dev' && responseMode === 'offline') {
         req.emit('error', new Error('Offline'));
         return;
@@ -52,6 +56,9 @@ const https = {
         data = { latest: '9.0.0' };
       } else if (options.hostname === 'pypi.org') {
         data = { info: { version: '9.0.0', classifiers: [] } };
+      } else if (options.hostname === 'registry.npmjs.org') {
+        const pieces = options.path.slice(1).split('/');
+        data = { name: decodeURIComponent(pieces[0]), version: decodeURIComponent(pieces[1]) };
       }
       res.emit('data', Buffer.from(JSON.stringify(data)));
       res.emit('end');
@@ -158,8 +165,40 @@ test('completed clean lookups remain distinguishable from failed checks', async 
   DependencyPanel.show({}, results);
   SecurityReportPanel.show({}, [], 0, 0, false, results);
   assert.equal(results[0].checkStatus, 'checked');
-  assert.match(panels.get('owaspDependencyCheck').webview.html, /All 1 scanned package/);
+  assert.match(panels.get('owaspDependencyCheck').webview.html, /Available checks completed for 1 package/);
   assert.match(panels.get('owaspSecurityReport').webview.html, /No known vulnerabilities found in scanned dependencies/);
+});
+
+test('both report views separate successful OSV checks from incomplete registry maintenance checks', async (t) => {
+  fixture(t, { 'package.json': { dependencies: { pinned: '1.2.3' } } });
+  responseMode = 'registry-error';
+  const results = await scanDependencies();
+  assert.equal(results[0].checkStatus, 'checked');
+  assert.equal(results[0].metadataStatus, 'incomplete');
+  DependencyPanel.show({}, results);
+  SecurityReportPanel.show({}, [], 0, 0, false, results);
+  for (const panel of panels.values()) {
+    const html = panel.webview.html;
+    assert.match(html, /OSV checks completed: <strong>1 \/ 1/);
+    assert.match(html, /Registry \/ maintenance: incomplete/);
+    assert.match(html, /&lt;registry unavailable&gt;/);
+    assert.ok(!html.includes('<registry unavailable>'));
+    assert.ok(!html.includes('Available checks completed for'));
+  }
+});
+
+test('report panel shows confidence and source evidence for active and suppressed findings', () => {
+  const source = 'eval(req.body.code);';
+  const finding = scanDocument({ languageId: 'javascript', uri: { fsPath: '/project/source.js' }, lineCount: 1,
+    getText: () => source, lineAt: () => ({ text: source }) }).find(f => f.rule.id === 'A03-EVAL-INJECTION');
+  for (const justification of [undefined, 'Reviewed boundary']) {
+    SecurityReportPanel.show({}, [{ ...finding, justification }], 1, 0);
+    const html = panels.get('owaspSecurityReport').webview.html;
+    assert.match(html, /Confidence:.*MEDIUM/s);
+    assert.match(html, /Request-style input reference/);
+    assert.match(html, /req.body.code/);
+    assert.match(html, /not proven/);
+  }
 });
 
 test('PHP validators cannot silently suppress actual scanner findings', () => {

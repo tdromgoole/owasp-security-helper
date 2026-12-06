@@ -124,7 +124,7 @@ function buildHtml(
 					</div>
 					<div class="title">${escapeHtml(f.rule.title)}</div>
 					<div class="justification">${MI_COMMENT} <strong>Justification:</strong> ${escapeHtml(f.justification)}</div>
-					<code class="matched muted-code">${escapeHtml(truncateMatch(f.matchedText))}</code>
+					${findingDetailsHtml(f)}
 					<div class="category">Category: ${escapeHtml(f.rule.category)}</div>
 				</div>`;
 		}

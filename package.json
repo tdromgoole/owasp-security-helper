@@ -2,7 +2,7 @@
 	"name": "owasp-security-helper",
 	"displayName": "OWASP Security Helper",
 	"description": "Find common security risks in your code and dependencies, review clear reports, and get fix guidance with GitHub Copilot.",
-	"version": "1.3.0",
+	"version": "2.0.0",
 	"publisher": "ThomasDromgoole",
 	"repository": {
 		"type": "git",
@@ -20,18 +20,26 @@
 		"owasp",
 		"security",
 		"vulnerability",
+		"security scanner",
+		"static analysis",
+		"sast",
+		"code scanning",
 		"dependency scanning",
 		"cve",
 		"secure coding",
+		"sql injection",
+		"xss",
+		"csp",
 		"javascript",
 		"typescript",
 		"python",
 		"php",
-		"csp",
-		"xss",
-		"sql injection",
-		"copilot",
-		"static analysis"
+		"sql",
+		"react",
+		"redux",
+		"sass",
+		"sarif",
+		"copilot"
 	],
 	"activationEvents": [
 		"onLanguage:javascript",
@@ -52,12 +60,43 @@
 		"onCommand:owaspHelper.openCveDatabase",
 		"onCommand:owaspHelper.downloadCveBaseline",
 		"onCommand:owaspHelper.updateCveDeltas",
-		"onCommand:owaspHelper.askCopilotToFix"
+		"onCommand:owaspHelper.askCopilotToFix",
+		"onLanguage:sql",
+		"onLanguage:html",
+		"onLanguage:css",
+		"onLanguage:scss",
+		"onLanguage:less",
+		"onLanguage:shellscript",
+		"onLanguage:fish",
+		"onLanguage:bat",
+		"onLanguage:java",
+		"onLanguage:csharp",
+		"onLanguage:powershell",
+		"onLanguage:cpp",
+		"onLanguage:c",
+		"onLanguage:rust",
+		"onLanguage:go",
+		"onLanguage:kotlin",
+		"onLanguage:lua",
+		"onLanguage:asm",
+		"onLanguage:nasm",
+		"onLanguage:asm-intel-x86-generic",
+		"onLanguage:swift",
+		"onLanguage:ruby",
+		"onLanguage:dart",
+		"onLanguage:apacheconf",
+		"onLanguage:xml",
+		"onCommand:owaspHelper.setupLanguage",
+		"onLanguage:sass",
+		"onCommand:owaspHelper.showScanLogs"
 	],
 	"main": "./out/extension.js",
 	"contributes": {
 		"commands": [
-			{ "command": "owaspHelper.saveScanBaseline", "title": "OWASP Helper: Save Scan Baseline" },
+			{
+				"command": "owaspHelper.saveScanBaseline",
+				"title": "OWASP Helper: Save Scan Baseline"
+			},
 			{
 				"command": "owaspHelper.showReport",
 				"title": "OWASP Helper: Show Security Report"
@@ -105,6 +144,18 @@
 			{
 				"command": "owaspHelper.askCopilotToFix",
 				"title": "OWASP Helper: Ask Copilot to Fix"
+			},
+			{
+				"command": "owaspHelper.setupLanguage",
+				"title": "OWASP Helper: Set Up a Language"
+			},
+			{
+				"command": "owaspHelper.showScanLogs",
+				"title": "OWASP Helper: Show Scan Logs"
+			},
+			{
+				"command": "owaspHelper.exportSarif",
+				"title": "OWASP Helper: Export SARIF"
 			}
 		],
 		"menus": {
@@ -143,6 +194,12 @@
 				},
 				{
 					"command": "owaspHelper.updateCveDeltas"
+				},
+				{
+					"command": "owaspHelper.setupLanguage"
+				},
+				{
+					"command": "owaspHelper.showScanLogs"
 				}
 			],
 			"explorer/context": [
@@ -171,12 +228,12 @@
 				{
 					"command": "owaspHelper.scanWorkspace",
 					"group": "navigation",
-					"when": "resourceLangId =~ /javascript|typescript|python|php|apacheconf|nginx|xml/"
+					"when": "resourceLangId =~ /^(javascript|javascriptreact|typescript|typescriptreact|python|php|sql|apacheconf|nginx|xml|html|css|scss|sass|less|shellscript|fish|bat|java|csharp|powershell|cpp|c|rust|go|kotlin|lua|asm|nasm|asm-intel-x86-generic|swift|ruby|dart)$/"
 				},
 				{
 					"command": "owaspHelper.scanWorkspaceFull",
 					"group": "navigation",
-					"when": "resourceLangId =~ /javascript|typescript|python|php|apacheconf|nginx|xml/"
+					"when": "resourceLangId =~ /^(javascript|javascriptreact|typescript|typescriptreact|python|php|sql|apacheconf|nginx|xml|html|css|scss|sass|less|shellscript|fish|bat|java|csharp|powershell|cpp|c|rust|go|kotlin|lua|asm|nasm|asm-intel-x86-generic|swift|ruby|dart)$/"
 				}
 			]
 		},
@@ -250,22 +307,229 @@
 					"type": "string",
 					"default": "https://raw.githubusercontent.com/tdromgoole/owasp-security-helper/main/rules-manifest.json",
 					"description": "URL of the remote rules manifest JSON used to check for rule updates."
+				},
+				"owaspHelper.languages.javascript": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable JavaScript (including JSX) security scanning. Disabled languages are excluded from editor and workspace scans. JavaScript/TypeScript, Python, and PHP switches also control their dependency checks."
+				},
+				"owaspHelper.languages.typescript": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable TypeScript (including TSX) security scanning. Disabled languages are excluded from editor and workspace scans. JavaScript/TypeScript, Python, and PHP switches also control their dependency checks."
+				},
+				"owaspHelper.languages.python": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable Python security scanning. Disabled languages are excluded from editor and workspace scans. JavaScript/TypeScript, Python, and PHP switches also control their dependency checks."
+				},
+				"owaspHelper.languages.php": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable PHP security scanning. Disabled languages are excluded from editor and workspace scans. JavaScript/TypeScript, Python, and PHP switches also control their dependency checks."
+				},
+				"owaspHelper.languages.sql": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable SQL security scanning. Disabled languages are excluded from editor and workspace scans. JavaScript/TypeScript, Python, and PHP switches also control their dependency checks."
+				},
+				"owaspHelper.languages.apache": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable Apache configuration security scanning. Disabled languages are excluded from editor and workspace scans. JavaScript/TypeScript, Python, and PHP switches also control their dependency checks."
+				},
+				"owaspHelper.languages.nginx": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable nginx configuration security scanning. Disabled languages are excluded from editor and workspace scans. JavaScript/TypeScript, Python, and PHP switches also control their dependency checks."
+				},
+				"owaspHelper.languages.iis": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable IIS/XML configuration security scanning. Disabled languages are excluded from editor and workspace scans. JavaScript/TypeScript, Python, and PHP switches also control their dependency checks."
+				},
+				"owaspHelper.languages.html": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable HTML security checks in the editor and workspace scans. Install the language extension and runtime/compiler for coding features; use OWASP Helper: Set Up a Language for coding setup guidance."
+				},
+				"owaspHelper.languages.css": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable CSS, Sass (indented .sass and SCSS), and Less security checks in the editor and workspace scans. Install the Sass language extension for .sass editing; use a compiler to generate CSS. Use OWASP Helper: Set Up a Language for coding setup guidance."
+				},
+				"owaspHelper.languages.shell": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable Bash/POSIX/Zsh/Fish and Windows batch scripts security checks in the editor and workspace scans. Install the language extension and runtime/compiler for coding features; use OWASP Helper: Set Up a Language for coding setup guidance."
+				},
+				"owaspHelper.languages.java": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable Java security checks in the editor and workspace scans. Install the language extension and runtime/compiler for coding features; use OWASP Helper: Set Up a Language for coding setup guidance."
+				},
+				"owaspHelper.languages.csharp": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable C# security checks in the editor and workspace scans. Install the language extension and runtime/compiler for coding features; use OWASP Helper: Set Up a Language for coding setup guidance."
+				},
+				"owaspHelper.languages.powershell": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable PowerShell security checks in the editor and workspace scans. Install the language extension and runtime/compiler for coding features; use OWASP Helper: Set Up a Language for coding setup guidance."
+				},
+				"owaspHelper.languages.cpp": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable C++ security checks in the editor and workspace scans. Install the language extension and runtime/compiler for coding features; use OWASP Helper: Set Up a Language for coding setup guidance."
+				},
+				"owaspHelper.languages.c": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable C security checks in the editor and workspace scans. Install the language extension and runtime/compiler for coding features; use OWASP Helper: Set Up a Language for coding setup guidance."
+				},
+				"owaspHelper.languages.rust": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable Rust security checks in the editor and workspace scans. Install the language extension and runtime/compiler for coding features; use OWASP Helper: Set Up a Language for coding setup guidance."
+				},
+				"owaspHelper.languages.go": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable Go security checks in the editor and workspace scans. Install the language extension and runtime/compiler for coding features; use OWASP Helper: Set Up a Language for coding setup guidance."
+				},
+				"owaspHelper.languages.kotlin": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable Kotlin security checks in the editor and workspace scans. Install the language extension and runtime/compiler for coding features; use OWASP Helper: Set Up a Language for coding setup guidance."
+				},
+				"owaspHelper.languages.lua": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable Lua security checks in the editor and workspace scans. Install the language extension and runtime/compiler for coding features; use OWASP Helper: Set Up a Language for coding setup guidance."
+				},
+				"owaspHelper.languages.assembly": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable x86 assembly security checks in the editor and workspace scans. Install the language extension and runtime/compiler for coding features; use OWASP Helper: Set Up a Language for coding setup guidance."
+				},
+				"owaspHelper.languages.swift": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable Swift security checks in the editor and workspace scans. Install the language extension and runtime/compiler for coding features; use OWASP Helper: Set Up a Language for coding setup guidance."
+				},
+				"owaspHelper.languages.ruby": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable Ruby security checks in the editor and workspace scans. Install the language extension and runtime/compiler for coding features; use OWASP Helper: Set Up a Language for coding setup guidance."
+				},
+				"owaspHelper.languages.dart": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Enable Dart security checks in the editor and workspace scans. Install the language extension and runtime/compiler for coding features; use OWASP Helper: Set Up a Language for coding setup guidance."
+				},
+				"owaspHelper.autoDetectLanguages": {
+					"type": "boolean",
+					"default": true,
+					"scope": "window",
+					"description": "Automatically select workspace languages from supported source files and project manifests. Explicit per-language settings override detection. Selection is cached until source files or workspace settings change."
+				},
+				"owaspHelper.javascriptAnalysis": {
+					"type": "string",
+					"enum": [
+						"syntax",
+						"patterns"
+					],
+					"default": "syntax",
+					"description": "Use syntax-aware JavaScript/TypeScript checks, or legacy line patterns. Syntax analysis parses source only; it does not execute code or resolve project imports. Files larger than 1 MiB use bounded line patterns."
+				},
+				"owaspHelper.scanTimeoutMs": {
+					"type": "number",
+					"default": 5000,
+					"minimum": 100,
+					"maximum": 60000,
+					"description": "Maximum analysis time per file in milliseconds, excluding queue wait. A timed-out scan is reported as incomplete and its worker is terminated. Completed cached results can be reused without rescanning."
+				},
+				"owaspHelper.minimumConfidence": {
+					"type": "string",
+					"enum": [
+						"all",
+						"medium"
+					],
+					"default": "all",
+					"description": "Minimum finding confidence to show, independently of severity. Medium shows syntax-supported findings only; most checks in other languages are line patterns and will be hidden. This does not mean confirmed vulnerabilities. Incomplete-scan warnings remain visible."
+				},
+				"owaspHelper.frameworks.react": {
+					"type": "boolean",
+					"default": true,
+					"description": "Enable dedicated React / JSX security checks for enabled languages. Shared language checks remain active. New JS/TS framework checks require syntax analysis; other new framework rules use source-context and line patterns."
+				},
+				"owaspHelper.frameworks.redux": {
+					"type": "boolean",
+					"default": true,
+					"description": "Enable dedicated Redux security checks for enabled languages. Shared language checks remain active. New JS/TS framework checks require syntax analysis; other new framework rules use source-context and line patterns."
+				},
+				"owaspHelper.frameworks.express": {
+					"type": "boolean",
+					"default": true,
+					"description": "Enable dedicated Express security checks for enabled languages. Shared language checks remain active. New JS/TS framework checks require syntax analysis; other new framework rules use source-context and line patterns."
+				},
+				"owaspHelper.frameworks.django": {
+					"type": "boolean",
+					"default": true,
+					"description": "Enable dedicated Django security checks for enabled languages. Shared language checks remain active. New JS/TS framework checks require syntax analysis; other new framework rules use source-context and line patterns."
+				},
+				"owaspHelper.frameworks.flask": {
+					"type": "boolean",
+					"default": true,
+					"description": "Enable dedicated Flask security checks for enabled languages. Shared language checks remain active. New JS/TS framework checks require syntax analysis; other new framework rules use source-context and line patterns."
+				},
+				"owaspHelper.frameworks.aspnet": {
+					"type": "boolean",
+					"default": true,
+					"description": "Enable dedicated ASP.NET Core security checks for enabled languages. Shared language checks remain active. New JS/TS framework checks require syntax analysis; other new framework rules use source-context and line patterns."
 				}
 			}
 		}
 	},
 	"scripts": {
 		"vscode:prepublish": "npm run clean && npm run compile && npm run bundle && npm run check:package",
-		"bundle": "esbuild src/extension.ts src/cveWorker.ts --bundle --outdir=out --external:vscode --format=cjs --platform=node --minify && npm run copyWasm",
+		"bundle": "esbuild src/extension.ts src/cveWorker.ts src/scanWorker.ts src/javascriptSyntax.ts --bundle --external:./javascriptSyntax --outdir=out --external:vscode --format=cjs --platform=node --minify && npm run copyWasm",
 		"clean": "node -e \"require('fs').readdirSync('out', {withFileTypes:true}).forEach(f => { const p = 'out/' + f.name; if (f.isDirectory()) require('fs').rmSync(p, {recursive:true}); else if (f.name !== '.gitkeep') require('fs').unlinkSync(p); })\" || true",
-		"copyWasm": "node -e \"require('fs').copyFileSync('node_modules/sql.js/dist/sql-wasm.wasm', 'out/sql-wasm.wasm')\"",
+		"copyWasm": "node scripts/copy-runtime-assets.cjs",
 		"compile": "tsc -p ./ && npm run copyWasm",
 		"watch": "tsc -watch -p ./",
 		"test": "npm run compile && node out/test/rules.test.js && node --test tests/*.cjs",
+		"test:scanners": "npm run compile && node --test tests/quick-fixes.cjs tests/sarif.cjs tests/frameworks.cjs tests/finding-evidence.cjs tests/background-scans.cjs tests/scan-worker.cjs tests/language-detection.cjs tests/javascript-syntax.cjs tests/additional-languages.cjs tests/scanners.cjs tests/languages-sql.cjs tests/findings.cjs",
 		"lint": "eslint src --ext ts",
 		"test:integration": "node scripts/test-integration.cjs",
 		"check:package": "node scripts/check-package.cjs",
-		"package": "vsce package"
+		"package": "vsce package",
+		"test:dependencies": "npm run compile && node --test tests/dependency-cache.cjs tests/dependency-network.cjs tests/regressions.cjs"
 	},
 	"devDependencies": {
 		"@types/node": "^20.0.0",

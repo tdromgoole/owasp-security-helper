@@ -93,11 +93,6 @@ export const owaspRules: SecurityRule[] = [
 		],
 		fixDescription:
 			"Store secrets in environment variables or a secrets manager (e.g. Azure Key Vault, AWS Secrets Manager).",
-		fixReplacer: (lineText: string) =>
-			lineText.replace(
-				/((?:password|passwd|secret|api_?key|apikey|auth_?token|access_?token|private_?key)\s*=\s*)['"][^'"]*['"]/i,
-				"$1process.env.SECRET_VALUE",
-			),
 		reference: "https://owasp.org/Top10/A02_2021-Cryptographic_Failures/",
 	},
 	{

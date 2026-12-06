@@ -161,15 +161,15 @@ function buildHtml(
 
 	const upToDate = results.filter(
 		(r) =>
-			r.checkStatus === "checked" && r.latestVersion !== null && !r.localCandidates?.length && r.vulnerabilities.length === 0 && !r.isOutdated && !r.isDeprecated,
+			r.checkStatus === "checked" && r.metadataStatus === "complete" && r.latestVersion !== null && !r.localCandidates?.length && r.vulnerabilities.length === 0 && !r.isOutdated && !r.isDeprecated,
 	).length;
 
 	const noIssues =
-		warnings.length === 0 && candidates.length === 0 &&
+		upToDate === results.length && warnings.length === 0 && candidates.length === 0 &&
 		vulnerable.length === 0 &&
 		outdated.length === 0 &&
 		deprecated.length === 0
-			? `<div class="no-issues">✅ All ${results.length} scanned package${results.length !== 1 ? "s" : ""} are up to date with no known vulnerabilities or EOL concerns.</div>`
+			? `<div class="no-issues">✅ Available checks completed for ${results.length} package${results.length !== 1 ? "s" : ""}: no known vulnerabilities or update/maintenance notices found.</div>`
 			: "";
 
 	// Build a meta array for file-open messages (indexed by dep-card data-idx)
@@ -193,7 +193,7 @@ function buildHtml(
 
 	const eolTab =
 		deprecated.length === 0
-			? `<div class="empty-tab">✅ No deprecated or end-of-life packages detected.</div>`
+			? `<div class="empty-tab">${results.some(r => r.metadataStatus !== "complete") ? "Maintenance results incomplete; review package details." : "No deprecated or end-of-life packages detected by the available checks."}</div>`
 			: `<div class="eol-explainer">
           <strong>Maintenance status:</strong> These packages are deprecated or past end-of-life.
           They may no longer receive security fixes. Review upgrade or replacement options even when no advisory matches.

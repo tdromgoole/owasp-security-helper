@@ -1,8 +1,26 @@
 // Types shared across the extension
 
 export type Severity = "critical" | "warning" | "info";
+export type FrameworkId = "react" | "redux" | "express" | "django" | "flask" | "aspnet";
+export type Confidence = "low" | "medium";
+export interface EvidenceReference {
+	text: string;
+	line: number;
+	startChar: number;
+	endLine: number;
+	endChar: number;
+}
+export interface FindingEvidence {
+	method: "pattern" | "syntax" | "input-reference" | "missing-configuration";
+	confidence: Confidence;
+	summary: string;
+	references?: EvidenceReference[];
+}
 
 export interface SecurityRule {
+	framework?: FrameworkId;
+	/** Optional source-context gate for framework-specific pattern rules. */
+	requiresDocumentMatch?: RegExp;
 	/** Unique rule identifier, e.g. "A03-SQL-INJECTION" */
 	id: string;
 	/** OWASP / CSP / general category */
@@ -34,13 +52,17 @@ export interface SecurityRule {
 	fileNamePattern?: RegExp;
 	/** Suggested fix description shown in the Quick Fix menu */
 	fixDescription?: string;
-	/** Optional replacement factory (line text → fixed line text) */
-	fixReplacer?: (lineText: string, match: RegExpMatchArray) => string;
 	/** Reference URL for more information */
 	reference?: string;
 }
 
 export interface SecurityFinding {
+	/** Editor action guard; absent on workspace/report findings. */
+	documentVersion?: number;
+	documentLanguage?: string;
+	/** Ephemeral, syntax-derived edit; never restored from saved reports. */
+	suggestedFix?: { title: string; line: number; startChar: number; endChar: number; originalText: string; replacement: string };
+	evidence?: FindingEvidence;
 	rule: SecurityRule;
 	/** 0-based line index */
 	line: number;
@@ -48,6 +70,8 @@ export interface SecurityFinding {
 	startChar: number;
 	/** 0-based end char */
 	endChar: number;
+	/** End line for a syntax-aware, potentially multiline finding. Defaults to line. */
+	endLine?: number;
 	/** The matched source text */
 	matchedText: string;
 	filePath: string;

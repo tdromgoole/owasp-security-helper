@@ -6,71 +6,78 @@
 ![Rating](https://badgen.net/vs-marketplace/rating/ThomasDromgoole.owasp-security-helper)
 ![License](https://img.shields.io/github/license/tdromgoole/owasp-security-helper)
 
-Find common security risks while you work in VS Code. OWASP Security Helper highlights code worth reviewing, explains the concern, and helps you take the next step with fix guidance and GitHub Copilot.
+Find potential security issues in your code and dependencies while you work in VS Code. Understand the concern, review the evidence, and take action with fix guidance and optional GitHub Copilot assistance.
 
-**133 security rules**, project-wide reports, dependency checks, and scan comparisons help you focus your security review.
+**185 security rules · Language and framework controls · Dependency checks · Shareable reports**
 
 ![Security report example](https://raw.githubusercontent.com/tdromgoole/owasp-security-helper/refs/heads/main/images/reportExample.png)
 
 ## Get started
 
 1. Install **OWASP Security Helper** from the VS Code Marketplace.
-2. Open a supported code file to see findings in your editor.
-3. Hover over a finding or open its lightbulb menu for an explanation and next steps.
-4. Run **OWASP Helper: Fast Scan (No large files)** from the Command Palette for a project-wide review.
+2. Open a supported code file to see findings in the editor and Problems panel.
+3. Hover over a finding or use its lightbulb menu for guidance and available actions.
+4. Open the Command Palette and run **OWASP Helper: Fast Scan (No large files)** for a project-wide review.
 
-Choose **OWASP Helper: Full Scan (Including large files)** for a broader review that also checks dependencies.
+Choose **Full Scan (Including large files)** for a broader scan that also checks dependencies, or run **Check Dependencies** separately. Search for **OWASP Helper** in the Command Palette to find all actions.
 
-## Understand findings and take action
+## What you can do
 
-See potential risks as you edit and save, including injection, exposed secrets, unsafe input handling, and missing web security protections. Checks draw on OWASP Top 10 and CISA Secure-by-Design guidance.
+- **Find risks as you code.** Review potential injection, exposed secrets, unsafe input handling, and missing security protections.
+- **Understand each finding.** See the affected code, an explanation, confidence information, and suggested next steps.
+- **Review fixes with context.** Apply an available targeted quick fix or choose **Ask Copilot to fix** to open a review in Copilot Chat.
+- **Record accepted risks.** Add a suppression with a reason. New suppressions reactivate when the reviewed code changes.
+- **Focus on changes.** Compare workspace scans with a saved baseline to see new, existing, and resolved findings.
+- **Share your review.** Save reports and export results for teammates or other security tools.
 
-Each finding explains the concern and points to the affected code. Reports include the source evidence, fix guidance, and example alternatives for selected findings. Choose **Ask Copilot to fix** from the lightbulb menu to open chat with the relevant details. GitHub Copilot access is required for this feature.
+Version **2.0** adds broader language and framework coverage, more responsive background scanning, stronger review safeguards, and more reliable dependency checks.
 
-When you have reviewed a finding and accepted the risk, choose **Suppress** or **Add Justification** to record your reason. New suppressions reactivate when the reviewed code changes, helping accepted risks stay relevant.
+## Works with your stack
 
-## Focus on what changed
+Code checks support JavaScript, TypeScript, JSX/TSX, Python, PHP, SQL, HTML, CSS, Sass/SCSS, Less, Bash/Shell, Windows batch, PowerShell, Java, C#, C/C++, Rust, Go, Kotlin, Lua, x86 assembly, Swift, Ruby, and Dart. Apache, nginx, and IIS configuration checks are also available.
 
-Review a workspace scan, then run **OWASP Helper: Save Scan Baseline** to accept it as your comparison point. Future reports separate **new**, **existing**, and **resolved** static findings so you can focus on changes.
+Dedicated framework checks cover **React, Redux, Express, Django, Flask, and ASP.NET Core**.
 
-Moving a line does not make an unchanged finding new. Incomplete scans and suppressed findings are kept separate from resolved findings. Your baseline stays in place until you explicitly replace it.
+Coverage varies by language and focuses on selected security patterns. Run **OWASP Helper: Set Up a Language** for coding setup guidance. Install the appropriate language extension, runtime, or compiler for your platform. See the [language setup and scanning guide](docs/SCANNING.md) for details.
 
-Comparison requires a single-folder workspace, matching scan settings, and a completed baseline scan with no skipped files. Dependency findings are reviewed separately.
+## Choose what you check
 
-## Know what was checked
+Workspace scans automatically select languages found in your project. Turn individual languages and dedicated framework checks on or off in **VS Code Settings → OWASP Security Helper**. Explicit language selections are respected.
 
-Run **OWASP Helper: Check Dependencies** to review known vulnerabilities, available updates, and signs that a package is no longer maintained.
+You can also choose severity and confidence levels, exclude folders, manage ignored rules, and adjust automatic scanning. Background scanning and reuse of unchanged results help keep the editor responsive. Incomplete scans are clearly marked; use **Show Scan Logs** for details.
 
-The dependency reports show:
+## Review findings and track progress
 
-- The exact locked or pinned version checked and where it came from.
-- Advisory sources and when checks ran.
-- Completed checks, failed lookups, and packages whose versions could not be resolved.
-- Dependency paths where supported npm lockfiles provide them.
-- The age of your local CVE database, with local name matches clearly marked as unverified.
+Severity helps you prioritize potential impact. Confidence explains the evidence supporting a finding. Findings need review in the context of your application; a scan with no findings does not establish that the project is secure.
 
-Online vulnerability checks use OSV and work independently of the optional local CVE database. Open **OWASP Helper: Open CVE Database** to download and search the local catalogue. Downloads run in the background, support cancellation, and preserve the existing database if a refresh fails. If a baseline download fails, choose **Show Logs** for details.
+After reviewing a complete workspace scan, use **Save Scan Baseline**. Later reports show what is new, still present, or resolved. Skipped files and accepted risks remain separate from resolved findings. Baseline comparison requires a single-folder workspace and compatible scan settings.
 
-## Review and share reports
+Quick fixes are optional and leave saving to you. Editor actions reject outdated findings after code changes. GitHub Copilot access is required for Copilot assistance.
 
-Open **OWASP Helper: Show Security Report** to review findings together, filter by severity, and jump to the affected code. Save and reopen reports, or export them to Markdown or PDF to share with your team. PDF export requires Chrome or Microsoft Edge.
+## Check your dependencies
 
-Findings are prompts for review. Consider how the code is used before applying a suggested change. A completed check with no known vulnerabilities is different from a failed or skipped check, and a resolved finding means the pattern is no longer detected. Use the results alongside code review and other security checks.
+Review known advisory matches, available updates, and maintenance notices for npm, Composer, pip requirements, Poetry, and Pipenv dependencies. Checks use locked or pinned versions; installed runtime environments are not inspected.
 
-## Supported projects
+Reports distinguish completed checks from failed lookups and unresolved versions. Dependency scans support cancellation, retrieve additional advisory pages within resource limits, and share repeated registry lookups during each scan.
 
-Code checks support JavaScript, TypeScript, JSX, TSX, PHP, and Python, plus supported Apache, IIS, and nginx configuration files.
+Online checks work independently of the optional local CVE database. Use **Open CVE Database** to download and search that catalogue. Local package-name matches are clearly identified as candidates requiring further review.
 
-Dependency checks support npm, Composer, pip requirements, Poetry, and Pipenv. Locked or pinned versions provide the clearest results; runtime installations are not inspected. Online vulnerability and update lookups require internet access.
+## Save and share reports
 
-## Make it fit your project
+Open **Show Security Report** to review findings together and jump to affected code. Save and reopen reports, or share them as HTML, Markdown, PDF, or SARIF. PDF export requires Chrome or Microsoft Edge. **Export SARIF** uses the last workspace scan in a single-folder workspace and preserves incomplete-scan status.
 
-Search for **OWASP Security Helper** in VS Code Settings to choose severities, exclude folders, manage ignored rules, and adjust automatic checks.
+Code scanning runs locally without executing project code. Dependency lookups contact external advisory and package services. Choosing a Copilot action opens chat with finding details and a source excerpt. Reports may contain source snippets or review reasons, so review them before sharing. SARIF exports omit source snippets.
 
-For scan, report, comparison, dependency, and database actions, open the Command Palette and search for **OWASP Helper**.
+## Upgrading to 2.0
 
-## Release notes and support
+Run a fresh workspace scan and review the expanded findings. Automatic workspace language selection and improved JavaScript/TypeScript analysis are enabled by default; existing language overrides remain in effect.
 
-See the [changelog](CHANGELOG.md) for release details. Report problems or suggest improvements on [GitHub](https://github.com/tdromgoole/owasp-security-helper/issues).
+If a saved baseline is incompatible with the new rules or scan scope, review a complete scan and save a replacement baseline. Secret findings now provide guidance in place of the generic automatic replacement; targeted TLS quick fixes are available for supported JavaScript/TypeScript code.
+
+## More information
+
+- [Language setup, settings, scan limits, and developer checks](docs/SCANNING.md)
+- [Release notes](CHANGELOG.md)
+- [Report a problem or suggest an improvement](https://github.com/tdromgoole/owasp-security-helper/issues)
 
 Released under the [MIT License](LICENSE).

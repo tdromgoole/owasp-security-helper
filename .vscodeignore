@@ -2,9 +2,14 @@
 **
 !out/extension.js
 !out/cveWorker.js
+!out/scanWorker.js
+!out/javascriptSyntax.js
+!out/typescript-LICENSE.txt
+!out/typescript-ThirdPartyNoticeText.txt
 !out/sql-wasm.wasm
 !package.json
 !LICENSE
 !README.md
 !CHANGELOG.md
+!docs/SCANNING.md
 !images/icon.png

@@ -1,5 +1,9 @@
 import { comparisonHtml, ScanComparison } from "./scanBaseline";
 import { findingDetailsHtml } from "./findingDetails";
+import { EVIDENCE_LABELS, findingEvidence, normalizeEvidence } from "./findingEvidence";
+import type { FindingEvidence } from "./types";
+import type { FrameworkId } from "./types";
+import { FRAMEWORK_LABELS } from "./frameworkSupport";
 import * as fs from "fs";
 import * as path from "path";
 import { SecurityFinding, Severity } from "./types";
@@ -29,7 +33,7 @@ function buildFindingRow(f: SecurityFinding, workspaceRoot: string): string {
 				</div>
 				<div class="title">${escapeHtml(f.rule.title)}</div>
 				<div class="justification">💬 <strong>Justification:</strong> ${escapeHtml(f.justification)}</div>
-				<code class="matched muted-code">${escapeHtml(truncateMatch(f.matchedText))}</code>
+				${findingDetailsHtml(f)}
 				<div class="category">Category: ${escapeHtml(f.rule.category)}</div>
 			</div>`;
 	}
@@ -274,7 +278,9 @@ function buildReportHtml(
  */
 /** Serialisable subset of SecurityFinding (no RegExp / function fields). */
 interface SavedFinding {
+	evidence?: FindingEvidence;
 	rule: {
+		framework?: FrameworkId;
 		id: string;
 		category: string;
 		title: string;
@@ -287,6 +293,7 @@ interface SavedFinding {
 	line: number;
 	startChar: number;
 	endChar: number;
+	endLine?: number;
 	matchedText: string;
 	filePath: string;
 	justification?: string;
@@ -335,7 +342,9 @@ export function writeSecurityReport(
 		scannedCount,
 		skippedCount,
 		findings: findings.map((f) => ({
+			evidence: findingEvidence(f),
 			rule: {
+				framework: f.rule.framework,
 				id: f.rule.id,
 				category: f.rule.category,
 				title: f.rule.title,
@@ -348,6 +357,7 @@ export function writeSecurityReport(
 			line: f.line,
 			startChar: f.startChar,
 			endChar: f.endChar,
+			endLine: f.endLine,
 			matchedText: f.matchedText,
 			filePath: f.filePath,
 			justification: f.justification,
@@ -366,6 +376,7 @@ export function writeSecurityReport(
 function escapeMd(text: string): string {
 	return text.replace(/([\\`*_{}[\]()#+\-.!|>])/g, "\\$1");
 }
+function escapeEvidenceMd(text: string): string { return escapeMd(escapeHtml(text).replace(/[\r\n]/g, " ")); }
 
 function buildMarkdownReport(
 	findings: SecurityFinding[],
@@ -426,6 +437,7 @@ function buildMarkdownReport(
 	lines.push("");
 
 	function findingBlock(f: SecurityFinding): string {
+		const evidence = findingEvidence(f);
 		const relPath = getRelativePath(f.filePath, workspaceRoot);
 		const block: string[] = [];
 		if (f.justification) {
@@ -459,6 +471,10 @@ function buildMarkdownReport(
 				`**Category:** ${escapeMd(f.rule.category)}${ref}`,
 			);
 		}
+		block.push("", `**Confidence:** ${evidence.confidence.toUpperCase()} (${EVIDENCE_LABELS[evidence.method]}; evidence strength, not severity)`,
+			"", `**Evidence:** ${escapeEvidenceMd(evidence.summary)}`);
+		if (f.rule.framework && Object.prototype.hasOwnProperty.call(FRAMEWORK_LABELS, f.rule.framework)) { block.push("", `**Framework:** ${FRAMEWORK_LABELS[f.rule.framework]}`); }
+		for (const reference of evidence.references ?? []) { block.push("", `Input reference (line ${reference.line + 1}): ${escapeEvidenceMd(reference.text)}`); }
 		return block.join("\n");
 	}
 
@@ -537,6 +553,7 @@ export function loadSavedReport(htmlPath: string): {
 	}
 	const raw: SavedReport = JSON.parse(fs.readFileSync(jsonPath, "utf8"));
 	const findings: SecurityFinding[] = raw.findings.map((f) => ({
+		evidence: normalizeEvidence(f.evidence),
 		rule: {
 			...f.rule,
 			severity: f.rule.severity as SecurityFinding["rule"]["severity"],
@@ -545,6 +562,7 @@ export function loadSavedReport(htmlPath: string): {
 		line: f.line,
 		startChar: f.startChar,
 		endChar: f.endChar,
+		endLine: f.endLine,
 		matchedText: f.matchedText,
 		filePath: f.filePath,
 		justification: f.justification,

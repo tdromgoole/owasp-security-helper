@@ -1,7 +1,52 @@
 # Changelog
 
-All notable changes to OWASP Security Helper are documented here.
-This project uses [calendar versioning](https://calver.org/) for its rule set (`YYYY.MM.PATCH`).
+All notable changes to OWASP Security Helper are documented here. Extension releases use semantic versions; the bundled rule set uses calendar versions (`YYYY.MM.PATCH`).
+
+## [2.0.0] — 2026-12-05
+
+A major expansion of language coverage, scan performance, and security review workflows. This release brings the scanner to **185 rules**, with individual language and framework controls and clearer evidence about what was checked.
+
+### Added
+
+- **Broader language coverage:** SQL, HTML/CSS, Sass/SCSS, Less, shell/batch, Java, C#, PowerShell, C/C++, Rust, Go, Kotlin, Lua, x86 assembly, Swift, Ruby, and Dart checks alongside JavaScript, TypeScript, Python, PHP, and web server configuration scanning.
+- **Framework checks:** 13 dedicated checks for React, Redux, Express, Django, Flask, and ASP.NET Core, with independent switches for each framework.
+- **Language setup guidance:** a **Set Up a Language** command and a linked guide to the language extensions and toolchains used for coding in VS Code.
+- **Clearer findings:** confidence information, source-linked input references for supported syntax checks, multiline locations, and evidence preserved in diagnostics and reports.
+- **SARIF export:** an **Export SARIF** command for recorded single-folder workspace scans, including accepted suppressions and incomplete-scan status, with source snippets and absolute machine paths omitted.
+- **Targeted TLS quick fixes:** optional JavaScript/TypeScript fixes for an explicit disabled-verification boolean, with unchanged-document checks, undo support, and no automatic save.
+- **Scan diagnostics:** a **Show Scan Logs** command and explicit warnings when a file scan fails, times out, or cannot complete.
+
+### Changed
+
+- Workspace scans automatically select languages found in the project. Explicit language overrides take priority, and disabled languages are excluded from their associated scans.
+- JavaScript/TypeScript scanning uses parsed syntax for selected high-impact and framework checks, improving multiline detection and handling of comments, strings, JSX, and recognizable import aliases.
+- Editor and workspace code scans run in a background worker with editor priority, cancellation, time limits, and reuse of unchanged results.
+- Baseline comparisons account for language selection, analysis mode, framework switches, and confidence filters. Incomplete work cannot make unreviewed findings appear resolved or become an accepted complete baseline.
+- Copilot review requests include scanner observations and multiline excerpts, asking for applicability review before proposing changes.
+- Dependency requests support active cancellation, response limits, deadlines, incomplete-stream detection, and stricter response validation. Registry and maintenance failures appear separately from OSV vulnerability results.
+- OSV checks retrieve additional advisory pages, deduplicate advisory IDs, and retain partial evidence when cancellation, service errors, or resource limits prevent completion.
+- Repeated registry and lifecycle lookups share bounded results within a scan. Each installation retains its own report entry, and later scans fetch fresh metadata.
+- Rewrote the README around everyday use, moved detailed setup and scan behavior into the [scanning guide](docs/SCANNING.md), and refreshed Marketplace keywords. Categories remain **Linters** and **AI**.
+
+### Fixed
+
+- Removed the generic secret replacement that could insert JavaScript into other languages. Secret findings retain fix guidance.
+- Prevented stale editor fixes, suppressions, and Copilot actions from using code that changed after a scan.
+- Preserved valid suppression comment syntax and reviewed ranges for JSX, indented Sass, SQL, and the additional supported languages.
+- Corrected nginx missing-header checks being excluded by an IIS-specific filename filter.
+- Excluded generated security reports and Git metadata from workspace discovery so they cannot introduce languages or findings into later scans.
+- Prevented failed metadata lookups, malformed advisory responses, and partial advisory pages from appearing as fully completed dependency checks.
+
+### Upgrading
+
+- Review automatic language selection and framework settings after upgrading. Existing explicit language choices remain supported.
+- Run a fresh workspace scan. If the previous baseline is incompatible, review the complete results and save a replacement baseline.
+- The confidence filter defaults to showing all findings. Restricting it can hide pattern-based checks, including most checks outside JavaScript/TypeScript.
+
+### Validation
+
+- Expanded automated coverage across language scanners, frameworks, real workers, cancellation, caching, dependency transport and pagination, editor actions, suppressions, reports, and SARIF export.
+- Packaged the syntax parser, background workers, SQLite runtime, and runtime notices with the extension. Bundled rule version: `2026.12.8`.
 
 ---
 
