@@ -16,6 +16,7 @@ import * as zlib from "zlib";
 import { pipeline } from "stream/promises";
 import type * as vscode from "vscode";
 import { runBaselineWorker, replaceBaseline } from "./cveWorkerClient";
+import { acquireCveOperationLock } from "./cveOperationLock";
 import { logCve, logCveProgress, reportCveFailure } from "./cveDiagnostics";
 
 // sql.js is a pure-JS SQLite compiled from WASM — no native binaries required.
@@ -203,6 +204,7 @@ function downloadToFile(
 	url: string,
 	destPath: string,
 	onProgress: (downloaded: number, total: number, speedBps: number) => void,
+	redirects = 0,
 ): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const parsed = new URL(url);
@@ -216,7 +218,7 @@ function downloadToFile(
 			headers: {
 				"User-Agent": "owasp-security-helper-vscode/1.0",
 			},
-			timeout: 0, // no socket timeout for large downloads
+			timeout: 60_000, // inactivity timeout; active large transfers can continue
 		};
 		const req = https.get(options, (res) => {
 			// Follow redirect
@@ -232,10 +234,12 @@ function downloadToFile(
 					reject(new Error("Redirect to non-HTTPS URL blocked"));
 					return;
 				}
-				resolve(downloadToFile(loc, destPath, onProgress));
+				if (redirects >= 5) { reject(new Error("Too many download redirects")); return; }
+				resolve(downloadToFile(loc, destPath, onProgress, redirects + 1));
 				return;
 			}
 			if (res.statusCode !== 200) {
+				res.resume();
 				reject(new Error(`HTTP ${res.statusCode}`));
 				return;
 			}
@@ -260,10 +264,50 @@ function downloadToFile(
 				void startTime; // suppress unused warning
 			});
 			// pipeline applies backpressure and waits until the file is fully flushed.
-			void pipeline(res, file).then(resolve, reject);
+			void pipeline(res, file).then(() => {
+				if (total > 0 && downloaded !== total) {
+					reject(new Error(`Incomplete download: received ${downloaded} of ${total} bytes`));
+				} else { resolve(); }
+			}, reject);
 		});
+		req.on("timeout", () => req.destroy(new Error("Download stalled for 60 seconds")));
 		req.on("error", reject);
 	});
+}
+
+/** Retry transient transfers and validate the actual file before declaring success. */
+async function downloadBaselineArchive(
+	url: string,
+	filename: string,
+	expectedSize: number,
+	onProgress: (downloaded: number, total: number, speedBps: number) => void,
+	onRetry: (message: string) => void,
+): Promise<void> {
+	for (let attempt = 1; attempt <= 3; attempt++) {
+		try {
+			await downloadToFile(url, filename, onProgress);
+			const size = fs.statSync(filename).size;
+			const prefix = readZipRange(filename, 0, Math.min(size, 256)).toString("utf8").trimStart();
+			if (/^(?:<!doctype\s+html|<html|<head|<body)/i.test(prefix)) {
+				throw new Error("Received an HTML page instead of the CVE ZIP. A proxy or sign-in gateway may be intercepting the download; ask IT to check access to the GitHub release asset.");
+			}
+			if (expectedSize > 0 && size !== expectedSize) {
+				throw new Error(`Incomplete CVE ZIP: received ${size} bytes; GitHub release specifies ${expectedSize} bytes`);
+			}
+			readZipDirectory(filename);
+			return;
+		} catch (err) {
+			fs.rmSync(filename, { force: true });
+			const message = err instanceof Error ? err.message : String(err);
+			const code = (err as NodeJS.ErrnoException).code;
+			if (attempt === 3 || /HTML page|HTTP 4(?!08|29)\d\d|Only HTTPS|non-HTTPS|Too many|ZIP64/.test(message) ||
+				["ENOSPC", "EACCES", "EPERM", "EROFS"].includes(code ?? "")) {
+				throw new Error(`CVE archive download failed after ${attempt} attempt(s): ${message}`);
+			}
+			onRetry(`Download validation failed (${message}). Retrying download (${attempt + 1}/3)…`);
+			await new Promise(resolve => setTimeout(resolve, attempt * 500));
+		}
+	}
 }
 
 // ── Zip extraction (pure Node.js) ─────────────────────────────────────────────
@@ -566,10 +610,12 @@ export async function downloadBaseline(
 	if (token?.isCancellationRequested) { return; }
 	cveOperationRunning = true;
 	let staging: string | undefined;
+	let releaseLock: (() => void) | undefined;
 	let stage = "preparing storage";
 	logCve("Starting baseline refresh");
 	try {
 		const dbPath = getDbPath(context);
+		releaseLock = acquireCveOperationLock(path.dirname(dbPath));
 		staging = fs.mkdtempSync(path.join(context.globalStorageUri.fsPath, "baseline-"));
 		const complete = await runBaselineWorker(staging, (event) => {
 			if (event.event === "status") { stage = event.message; }
@@ -591,6 +637,7 @@ export async function downloadBaseline(
 	} finally {
 		cveOperationRunning = false;
 		if (staging) { try { fs.rmSync(staging, { recursive: true, force: true }); } catch (err) { logCve(`Temporary file cleanup failed: ${String(err)}`); } }
+		try { releaseLock?.(); } catch (err) { logCve(`CVE lock cleanup failed: ${String(err)}`); }
 	}
 }
 
@@ -660,9 +707,10 @@ async function downloadBaselineInternal(
 	);
 	const startTime = Date.now();
 	try {
-		await downloadToFile(
+		await downloadBaselineArchive(
 			downloadUrl,
 			tmpZip,
+			totalBytes,
 			(downloaded, total, speedBps) => {
 				if (token?.isCancellationRequested) {
 					return;
@@ -681,6 +729,7 @@ async function downloadBaselineInternal(
 					etaSeconds,
 				});
 			},
+			message => onProgress({ event: "status", message }),
 		);
 	} catch (err) {
 		onProgress({
@@ -874,9 +923,19 @@ export async function updateDeltas(
 		onProgress({ event: "error", message: "A CVE database operation is already running." });
 		return;
 	}
+	if (token?.isCancellationRequested) { return; }
 	cveOperationRunning = true;
-	try { await updateDeltasInternal(context, onProgress, token); }
-	finally { cveOperationRunning = false; }
+	let releaseLock: (() => void) | undefined;
+	try {
+		releaseLock = acquireCveOperationLock(path.dirname(getDbPath(context)));
+		await updateDeltasInternal(context, onProgress, token);
+	} catch (err) {
+		reportCveFailure("updating deltas", err);
+		onProgress({ event: "error", message: String(err) });
+	} finally {
+		try { releaseLock?.(); } catch (err) { logCve(`CVE lock cleanup failed: ${String(err)}`); }
+		cveOperationRunning = false;
+	}
 }
 
 async function updateDeltasInternal(

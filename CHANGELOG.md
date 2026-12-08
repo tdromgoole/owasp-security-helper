@@ -2,6 +2,28 @@
 
 All notable changes to OWASP Security Helper are documented here. Extension releases use semantic versions; the bundled rule set uses calendar versions (`YYYY.MM.PATCH`).
 
+## [2.1.1] — 2026-12-07
+
+More reliable CVE database downloads and safer updates when working across multiple projects.
+
+### Fixed
+
+- Baseline downloads and delta updates share a cross-process lock, preventing competing updates from different VS Code windows. Locks from exited extension hosts are recovered automatically.
+- CVE baseline downloads validate the saved archive and GitHub release size before reporting completion, retry transient failures up to three attempts, and time out stalled connections after 60 seconds of inactivity. HTML gateway responses receive an actionable error, and failed downloads preserve the existing database.
+
+### Changed
+
+- Updated the README with a high-level explanation of CVE download recovery and database sharing across projects.
+- Kept the existing Marketplace categories and keywords: this patch improves reliability without changing the extension's feature scope.
+
+### Validation
+
+- Compilation, lint, and all 16 CVE tests passed, including truncated-download recovery, cross-process locking, stale-lock recovery, cancellation, and preservation of the existing database on failure.
+
+### Upgrading
+
+- Update the extension to use the improved downloads and shared update lock. An existing CVE database does not need to be downloaded again solely for this patch.
+
 ## [2.1.0] — 2026-12-06
 
 Expanded PHP support brings the scanner to **192 rules**, with better handling of user input and dedicated checks for popular PHP frameworks.

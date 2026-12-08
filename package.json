@@ -2,7 +2,7 @@
 	"name": "owasp-security-helper",
 	"displayName": "OWASP Security Helper",
 	"description": "Find common security risks in your code and dependencies, review clear reports, and get fix guidance with GitHub Copilot.",
-	"version": "2.1.0",
+	"version": "2.1.1",
 	"publisher": "ThomasDromgoole",
 	"repository": {
 		"type": "git",

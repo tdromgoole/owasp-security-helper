@@ -30,17 +30,21 @@ Choose **Full Scan (Including large files)** for a broader review, or **Check De
 - **Keep review decisions.** Record accepted risks with a reason so future reviews retain context.
 - **Share results.** Review findings in a security report and export results for teammates or other tools.
 
-## Better support for PHP in 2.1
+## More reliable CVE downloads in 2.1.1
 
-PHP checks now follow more ways that user input can reach risky code and handle code spread across multiple lines. Dedicated checks cover **Laravel and Blade, Symfony, and WordPress**, with separate controls for each framework.
+The optional CVE database helps you look up known vulnerabilities from VS Code. Downloads now retry temporary failures automatically and check the downloaded file before using it. If a download fails, your existing database stays available.
 
-Scans recognize more PHP files and templates, and skip Composer's vendor folder by default so project reviews stay focused on your code. Existing custom exclusions remain in effect.
+Projects in the same VS Code storage environment share one CVE database, so you only need to download it once. If another window is already updating it, the extension lets you know. Separate environments, such as WSL, containers, or remote connections, may have their own database.
+
+If a workplace sign-in or security page replaces the download, a clearer message helps you identify the problem.
 
 ## Works with your stack
 
 Check code across JavaScript, TypeScript, Python, PHP, SQL, HTML, CSS/Sass/Less, shell scripts, PowerShell, Java, C#, C/C++, Rust, Go, Kotlin, Lua, x86 assembly, Swift, Ruby, and Dart. Apache, nginx, and IIS configuration checks are also available.
 
 Dedicated framework checks cover **React, Redux, Express, Django, Flask, ASP.NET Core, Laravel/Blade, Symfony, and WordPress**. Coverage varies by language and framework.
+
+PHP support includes checks for risky uses of user input across multiple lines, plus Laravel/Blade, Symfony, and WordPress guidance. Scans skip Composer's vendor folder by default; existing custom exclusions remain in effect.
 
 Dependency checks support **npm, Composer, pip requirements, Poetry, and Pipenv**, helping you review known security advisories, available updates, and maintenance notices.
 
